@@ -52,6 +52,7 @@ enum class SettingsSection(val title: String, val subtitle: String) {
     ICON_STYLES("Icon & Button Designs", "Glass, Black, Minimal & Color packs for Keys, SIM & Tabs"),
     TABS("Tabs & Navigation", "Toggle tabs ON/OFF, reorder & startup tab"),
     DIALPAD("Dialpad & Calling", "T9 search, sizing, Dual-SIM mode & Auto-Redial"),
+    SIP_CALLING("SIP / IP Calling", "Multi-account VoIP lines, server setup & live status"),
     CALL_LOG_DISPLAY("Call Log Display", "Toggle every row element & consecutive grouping"),
     RETENTION("Call Log Retention", "Auto-delete schedule (Default: Keep forever)"),
     FAVORITES("Favorites Tab", "3-col/4-col grid, list, frequent & tap action"),

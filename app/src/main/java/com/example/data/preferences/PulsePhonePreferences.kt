@@ -166,10 +166,14 @@ enum class SimCallingMode(val label: String, val subtitle: String) {
 }
 
 enum class CallLogTapAction(val label: String, val subtitle: String) {
-    DIRECT_CALL("Place Call Directly", "Tap any call log row to call immediately using last-used SIM"),
-    USER_PREVIEW("User / Contact Preview", "Show a quick contact preview card with actions"),
-    CALL_DETAILS("Call Details", "Show date, exact time, direction, duration & SIM details"),
-    CALL_HISTORY("Full Call History", "Open complete chronological call log for that contact")
+    CALL_HISTORY("Full Call History Page", "Open total call log page for this number"),
+    CONTACT_PROFILE("Contact & Photo Page", "Open full contact profile page with customer photo"),
+    CALL_DETAILS("Call Details Page", "Open full call details page (date, time, duration, SIM)"),
+    DIRECT_CALL("Place Call Directly", "Call immediately using the last-used SIM"),
+    PHOTO_POPUP("Enlarged Photo Popup", "Show large customer photo in a popup"),
+    SAVE_CONTACT("Save to Contacts", "One-tap save caller directly to Google Contacts"),
+    EDIT_IN_DIALPAD("Edit Number in Dialpad", "Load number into the dialpad before calling"),
+    OPEN_MENU("Open Action Menu", "Open menu with Dual-SIM & all actions")
 }
 
 enum class CallLogRetentionPeriod(val label: String, val days: Long) {
@@ -258,8 +262,12 @@ data class PulsePhonePreferences(
     val autoRedialAttempts: Int = 3,
     val autoRedialIntervalSeconds: Int = 10,
 
-    // 3. Call Log & History Display Settings
-    val callLogTapAction: CallLogTapAction = CallLogTapAction.USER_PREVIEW,
+    // 3. Call Log & History Display + Per-Zone Tap Action Settings
+    val callLogAvatarTapAction: CallLogTapAction = CallLogTapAction.CONTACT_PROFILE,
+    val callLogTapAction: CallLogTapAction = CallLogTapAction.CALL_HISTORY,
+    val callLogActionButtonTapAction: CallLogTapAction = CallLogTapAction.DIRECT_CALL,
+    val callLogSaveButtonTapAction: CallLogTapAction = CallLogTapAction.SAVE_CONTACT,
+    val callLogLongPressAction: CallLogTapAction = CallLogTapAction.OPEN_MENU,
     val showLogAvatar: Boolean = true,
     val showCallCountBadge: Boolean = true,
     val showCallDirectionArrow: Boolean = true,
@@ -317,7 +325,10 @@ data class PulsePhonePreferences(
     val driveBackupFrequency: DriveBackupFrequency = DriveBackupFrequency.DAILY_NIGHT,
     val driveBackupWifiOnly: Boolean = true,
     val lastContactsSyncMillis: Long = 0L,
-    val lastDriveBackupMillis: Long = 0L
+    val lastDriveBackupMillis: Long = 0L,
+
+    // 9. SIP / IP Calling Master Toggle
+    val sipEnabled: Boolean = false
 ) {
     val activeOrderedTabs: List<AppTab>
         get() = orderedTabs.filter { it in enabledTabs }.ifEmpty { listOf(AppTab.PHONE) }

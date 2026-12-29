@@ -61,15 +61,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.local.CallDirection
 import com.example.data.local.ContactEntity
 import com.example.data.preferences.AppTab
 import com.example.data.preferences.CallLogTapAction
 import com.example.data.repository.DisplayCallLogItem
 import com.example.data.repository.T9SearchEngine
-import com.example.ui.components.CallLogDetailsDialog
-import com.example.ui.components.CallLogHistoryDialog
 import com.example.ui.components.CallLogLongPressMenuDialog
-import com.example.ui.components.CallLogUserPreviewDialog
 import com.example.ui.components.ContactEditorDialog
 import com.example.ui.components.PulseBottomNavigationBar
 import com.example.ui.components.pulseTabIcon
@@ -106,8 +104,34 @@ fun PulsePhoneApp(
     val pendingAuthIntent by viewModel.pendingGoogleAuthIntent.collectAsStateWithLifecycle()
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
     val showCallerIdWizard by viewModel.showCallerIdWizard.collectAsStateWithLifecycle()
+    val availableCallOptions by viewModel.availableCallOptions.collectAsStateWithLifecycle()
+    val pendingLinePicker by viewModel.pendingLinePicker.collectAsStateWithLifecycle()
 
     val isDualSimAvailable = simHardwareInfo.isDualSimAvailable || prefs.forceShowDualSimPreview
+
+    LaunchedEffect(Unit) {
+        viewModel.syncSipEngine(context.applicationContext)
+    }
+
+    val sipPermissionsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { _ ->
+        viewModel.syncSipEngine(context.applicationContext)
+    }
+    val requestSipPermissions: () -> Unit = {
+        val perms = buildList {
+            add(Manifest.permission.RECORD_AUDIO)
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                add(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+        val missing = perms.filter {
+            ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED
+        }
+        if (missing.isNotEmpty()) {
+            sipPermissionsLauncher.launch(missing.toTypedArray())
+        }
+    }
 
     val snackbarHostState = remember { SnackbarHostState() }
     var showSettings by rememberSaveable { mutableStateOf(false) }
@@ -116,13 +140,72 @@ fun PulsePhoneApp(
     var bannerDismissed by rememberSaveable { mutableStateOf(false) }
     var isDefaultDialer by remember { mutableStateOf(viewModel.isDefaultDialer) }
 
-    // Contact editor & Call Log interactive modal states
+    // Contact editor, full-screen detail page stack, long-press menu & photo-only popup states
     var editingContact by remember { mutableStateOf<ContactEntity?>(null) }
     var creatingContactPrefill by remember { mutableStateOf<Pair<String, String>?>(null) }
     var longPressedLogItem by remember { mutableStateOf<DisplayCallLogItem?>(null) }
-    var previewLogItem by remember { mutableStateOf<DisplayCallLogItem?>(null) }
-    var detailsLogItem by remember { mutableStateOf<DisplayCallLogItem?>(null) }
-    var historyLogItem by remember { mutableStateOf<DisplayCallLogItem?>(null) }
+    var detailRouteStack by remember { mutableStateOf<List<CallLogDetailRoute>>(emptyList()) }
+    var enlargedPhotoState by remember { mutableStateOf<EnlargedPhotoTarget?>(null) }
+
+    val pushDetailRoute: (CallLogDetailRoute) -> Unit = { route ->
+        detailRouteStack = detailRouteStack + route
+    }
+    val popDetailRoute: () -> Unit = {
+        if (detailRouteStack.isNotEmpty()) {
+            detailRouteStack = detailRouteStack.dropLast(1)
+        }
+    }
+
+    val openContactAsPage: (ContactEntity) -> Unit = { contact ->
+        val syntheticItem = DisplayCallLogItem(
+            representativeId = contact.id,
+            groupedIds = emptyList(),
+            contactId = contact.id,
+            displayName = contact.displayName,
+            number = contact.primaryNumber,
+            normalizedNumber = contact.normalizedNumber,
+            photoUri = contact.photoUri,
+            direction = CallDirection.OUTGOING,
+            timestamp = contact.lastContactedAt.takeIf { it > 0L } ?: contact.updatedAt,
+            durationSec = 0L,
+            simSlot = 1,
+            callCount = 1,
+            isSavedContact = true,
+            callerIdSource = null
+        )
+        pushDetailRoute(CallLogDetailRoute.ContactProfile(syntheticItem))
+    }
+
+    // Unified per-zone Call Log Tap Action dispatcher (100% driven by Settings)
+    val dispatchCallLogAction: (CallLogTapAction, DisplayCallLogItem) -> Unit = { action, item ->
+        when (action) {
+            CallLogTapAction.CALL_HISTORY -> pushDetailRoute(CallLogDetailRoute.CallHistory(item))
+            CallLogTapAction.CONTACT_PROFILE -> pushDetailRoute(CallLogDetailRoute.ContactProfile(item))
+            CallLogTapAction.CALL_DETAILS -> pushDetailRoute(CallLogDetailRoute.CallDetails(item))
+            CallLogTapAction.DIRECT_CALL -> viewModel.callBackFromRecentLog(item)
+            CallLogTapAction.PHOTO_POPUP -> enlargedPhotoState = EnlargedPhotoTarget(
+                displayName = item.displayName,
+                number = item.number,
+                photoUri = item.photoUri,
+                sourceItem = item
+            )
+            CallLogTapAction.SAVE_CONTACT -> {
+                if (item.isSavedContact) {
+                    pushDetailRoute(CallLogDetailRoute.ContactProfile(item))
+                } else {
+                    viewModel.oneTapSaveToGoogleContacts(item.displayName, item.number, item.photoUri)
+                }
+            }
+            CallLogTapAction.EDIT_IN_DIALPAD -> {
+                detailRouteStack = emptyList()
+                viewModel.setDialQuery(item.number)
+                if (AppTab.PHONE in prefs.activeOrderedTabs) {
+                    selectedTab = AppTab.PHONE
+                }
+            }
+            CallLogTapAction.OPEN_MENU -> longPressedLogItem = item
+        }
+    }
 
     // Ensure selectedTab stays within user's enabled tabs and respects startup tab on first load
     LaunchedEffect(prefs.activeOrderedTabs, prefs.effectiveStartupTab) {
@@ -281,6 +364,8 @@ fun PulsePhoneApp(
         }
     }
 
+    val activeDetailRoute = detailRouteStack.lastOrNull()
+
     if (showSettings) {
         Box(modifier = Modifier.fillMaxSize()) {
             SettingsHubScreen(
@@ -289,10 +374,111 @@ fun PulsePhoneApp(
                 isDefaultDialer = isDefaultDialer,
                 showCallerIdWizard = showCallerIdWizard,
                 onRequestDefaultDialer = requestDefaultDialer,
+                onRequestSipPermissions = requestSipPermissions,
                 onSignInGoogle = { act -> viewModel.signInWithGoogle(act) },
                 onLaunchSafAction = triggerSaf,
                 onBack = { showSettings = false }
             )
+            SnackbarHost(
+                hostState = snackbarHostState,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 16.dp)
+            )
+        }
+    } else if (activeDetailRoute != null) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            when (activeDetailRoute) {
+                is CallLogDetailRoute.ContactProfile -> {
+                    val item = activeDetailRoute.item
+                    val matched = contacts.firstOrNull {
+                        T9SearchEngine.numberMatchKey(it.primaryNumber) == T9SearchEngine.numberMatchKey(item.number)
+                    }
+                    ContactProfilePage(
+                        item = item,
+                        matchedContact = matched,
+                        rawCallLogs = rawCallLogs,
+                        isDualSimAvailable = isDualSimAvailable,
+                        sim1Label = simHardwareInfo.sim1Label,
+                        sim2Label = simHardwareInfo.sim2Label,
+                        onBack = popDetailRoute,
+                        onCallWithSim = { slot -> viewModel.placeCallNow(item.number, slot) },
+                        onOpenPhotoPopup = { name, num, uri ->
+                            enlargedPhotoState = EnlargedPhotoTarget(name, num, uri, sourceItem = null)
+                        },
+                        onOpenFullHistory = { pushDetailRoute(CallLogDetailRoute.CallHistory(item)) },
+                        onOpenCallDetails = { entryItem -> pushDetailRoute(CallLogDetailRoute.CallDetails(entryItem)) },
+                        onEditContact = { c -> editingContact = c },
+                        onOneTapSaveContact = {
+                            viewModel.oneTapSaveToGoogleContacts(item.displayName, item.number, item.photoUri)
+                        },
+                        onOpenSaveEditor = {
+                            creatingContactPrefill = item.displayName.takeIf { it != item.number }.orEmpty() to item.number
+                        },
+                        onToggleFavorite = { c -> viewModel.toggleFavorite(c.id, !c.isFavorite) },
+                        onEditInDialpad = {
+                            detailRouteStack = emptyList()
+                            viewModel.setDialQuery(item.number)
+                            if (AppTab.PHONE in prefs.activeOrderedTabs) selectedTab = AppTab.PHONE
+                        }
+                    )
+                }
+
+                is CallLogDetailRoute.CallHistory -> {
+                    val item = activeDetailRoute.item
+                    val matched = contacts.firstOrNull {
+                        T9SearchEngine.numberMatchKey(it.primaryNumber) == T9SearchEngine.numberMatchKey(item.number)
+                    }
+                    CallHistoryPage(
+                        item = item,
+                        matchedContact = matched,
+                        rawCallLogs = rawCallLogs,
+                        isDualSimAvailable = isDualSimAvailable,
+                        sim1Label = simHardwareInfo.sim1Label,
+                        sim2Label = simHardwareInfo.sim2Label,
+                        onBack = popDetailRoute,
+                        onCallWithSim = { slot -> viewModel.placeCallNow(item.number, slot) },
+                        onOpenPhotoPopup = { name, num, uri ->
+                            enlargedPhotoState = EnlargedPhotoTarget(name, num, uri, sourceItem = item)
+                        },
+                        onOpenContactProfile = { pushDetailRoute(CallLogDetailRoute.ContactProfile(item)) },
+                        onOpenEntryDetails = { entryItem -> pushDetailRoute(CallLogDetailRoute.CallDetails(entryItem)) },
+                        onOneTapSaveContact = {
+                            viewModel.oneTapSaveToGoogleContacts(item.displayName, item.number, item.photoUri)
+                        }
+                    )
+                }
+
+                is CallLogDetailRoute.CallDetails -> {
+                    val item = activeDetailRoute.item
+                    val matched = contacts.firstOrNull {
+                        T9SearchEngine.numberMatchKey(it.primaryNumber) == T9SearchEngine.numberMatchKey(item.number)
+                    }
+                    CallDetailsPage(
+                        item = item,
+                        matchedContact = matched,
+                        isDualSimAvailable = isDualSimAvailable,
+                        sim1Label = simHardwareInfo.sim1Label,
+                        sim2Label = simHardwareInfo.sim2Label,
+                        onBack = popDetailRoute,
+                        onCallWithSim = { slot -> viewModel.placeCallNow(item.number, slot) },
+                        onOpenPhotoPopup = { name, num, uri ->
+                            enlargedPhotoState = EnlargedPhotoTarget(name, num, uri, sourceItem = item)
+                        },
+                        onOpenContactProfile = { pushDetailRoute(CallLogDetailRoute.ContactProfile(item)) },
+                        onOpenFullHistory = { pushDetailRoute(CallLogDetailRoute.CallHistory(item)) },
+                        onEditInDialpad = {
+                            detailRouteStack = emptyList()
+                            viewModel.setDialQuery(item.number)
+                            if (AppTab.PHONE in prefs.activeOrderedTabs) selectedTab = AppTab.PHONE
+                        },
+                        onOneTapSaveContact = {
+                            viewModel.oneTapSaveToGoogleContacts(item.displayName, item.number, item.photoUri)
+                        },
+                        onDeleteLog = { viewModel.deleteCallLogItem(item) }
+                    )
+                }
+            }
             SnackbarHost(
                 hostState = snackbarHostState,
                 modifier = Modifier
@@ -449,23 +635,13 @@ fun PulsePhoneApp(
                             }
                         }
 
-                        // Strictly honor user's customizable CallLogTapAction from Settings
-                        val handleCallLogRowClick: (DisplayCallLogItem) -> Unit = { item ->
-                            when (prefs.callLogTapAction) {
-                                CallLogTapAction.DIRECT_CALL -> viewModel.callBackFromRecentLog(item)
-                                CallLogTapAction.USER_PREVIEW -> previewLogItem = item
-                                CallLogTapAction.CALL_DETAILS -> detailsLogItem = item
-                                CallLogTapAction.CALL_HISTORY -> historyLogItem = item
-                            }
-                        }
-
                         when (selectedTab) {
                             AppTab.FAVORITES -> FavoritesTabScreen(
                                 prefs = prefs,
                                 favorites = favorites,
                                 frequentlyContacted = frequentlyContacted,
                                 onCallContact = { c -> viewModel.initiateCallRespectingSimMode(c.primaryNumber) },
-                                onOpenContactDetails = { c -> editingContact = c },
+                                onOpenContactDetails = openContactAsPage,
                                 onToggleFavorite = { c -> viewModel.toggleFavorite(c.id, !c.isFavorite) },
                                 modifier = Modifier.weight(1f)
                             )
@@ -478,13 +654,22 @@ fun PulsePhoneApp(
                                 isDualSimAvailable = isDualSimAvailable,
                                 sim1Label = simHardwareInfo.sim1Label,
                                 sim2Label = simHardwareInfo.sim2Label,
+                                callOptions = availableCallOptions,
+                                onCallWithOption = { num, option ->
+                                    if (option is com.example.telecom.CallOption.Sip) {
+                                        requestSipPermissions()
+                                    }
+                                    viewModel.placeCallWithOption(num, option)
+                                },
                                 onAppendChar = { viewModel.appendDialChar(it) },
                                 onBackspace = { viewModel.backspaceDial() },
                                 onClear = { viewModel.clearDial() },
                                 onCallNumber = { num, sim -> viewModel.initiateCallRespectingSimMode(num, sim) },
-                                onCallLogRowClick = handleCallLogRowClick,
-                                onCallLogRowLongClick = { item -> longPressedLogItem = item },
-                                onQuickCallLogItem = { item -> viewModel.callBackFromRecentLog(item) },
+                                onCallLogAvatarClick = { item -> dispatchCallLogAction(prefs.callLogAvatarTapAction, item) },
+                                onCallLogRowClick = { item -> dispatchCallLogAction(prefs.callLogTapAction, item) },
+                                onCallLogRowLongClick = { item -> dispatchCallLogAction(prefs.callLogLongPressAction, item) },
+                                onQuickCallLogItem = { item -> dispatchCallLogAction(prefs.callLogActionButtonTapAction, item) },
+                                onCallLogSaveClick = { item -> dispatchCallLogAction(prefs.callLogSaveButtonTapAction, item) },
                                 onOpenContactByNumber = openByNumber,
                                 onOneTapSaveContact = { name, num, photo ->
                                     viewModel.oneTapSaveToGoogleContacts(name, num, photo)
@@ -501,7 +686,7 @@ fun PulsePhoneApp(
                             AppTab.CONTACTS -> ContactsTabScreen(
                                 contacts = contacts,
                                 onCallContact = { c -> viewModel.initiateCallRespectingSimMode(c.primaryNumber) },
-                                onOpenContact = { c -> editingContact = c },
+                                onOpenContact = openContactAsPage,
                                 onToggleFavorite = { c -> viewModel.toggleFavorite(c.id, !c.isFavorite) },
                                 onAddNewContact = { creatingContactPrefill = "" to "" },
                                 onImportFromDevice = {
@@ -516,7 +701,7 @@ fun PulsePhoneApp(
                                 groups = groups,
                                 onAddGroup = { viewModel.addGroup(it) },
                                 onCallContact = { c -> viewModel.initiateCallRespectingSimMode(c.primaryNumber) },
-                                onOpenContact = { c -> editingContact = c },
+                                onOpenContact = openContactAsPage,
                                 modifier = Modifier.weight(1f)
                             )
 
@@ -525,12 +710,11 @@ fun PulsePhoneApp(
                                 callLogs = displayCallLogs,
                                 totalRawLogsCount = totalRawLogsCount,
                                 isDualSimAvailable = isDualSimAvailable,
-                                onCallLogRowClick = handleCallLogRowClick,
-                                onCallLogRowLongClick = { item -> longPressedLogItem = item },
-                                onQuickCallLogItem = { item -> viewModel.callBackFromRecentLog(item) },
-                                onOneTapSaveContact = { name, num, photo ->
-                                    viewModel.oneTapSaveToGoogleContacts(name, num, photo)
-                                },
+                                onCallLogAvatarClick = { item -> dispatchCallLogAction(prefs.callLogAvatarTapAction, item) },
+                                onCallLogRowClick = { item -> dispatchCallLogAction(prefs.callLogTapAction, item) },
+                                onCallLogRowLongClick = { item -> dispatchCallLogAction(prefs.callLogLongPressAction, item) },
+                                onQuickCallLogItem = { item -> dispatchCallLogAction(prefs.callLogActionButtonTapAction, item) },
+                                onCallLogSaveClick = { item -> dispatchCallLogAction(prefs.callLogSaveButtonTapAction, item) },
                                 onLookupUnknown = { num -> viewModel.lookupUnknownNumberNow(num) },
                                 onDeleteCallLog = { item -> viewModel.deleteCallLogItem(item) },
                                 modifier = Modifier.weight(1f)
@@ -583,7 +767,24 @@ fun PulsePhoneApp(
         }
     }
 
-    // Long-Press Context Menu on Call Log Items (Dual-SIM other-SIM option auto-hidden on Single-SIM)
+    // Material 3 Line Picker Bottom Sheet (SIM + SIP / IP lines, last-used highlighted at top)
+    pendingLinePicker?.let { req ->
+        com.example.ui.components.LinePickerBottomSheet(
+            targetName = req.displayName,
+            targetNumber = req.number,
+            options = availableCallOptions,
+            lastUsedOptionKey = req.lastUsedOptionKey,
+            onSelectOption = { option ->
+                if (option is com.example.telecom.CallOption.Sip) {
+                    requestSipPermissions()
+                }
+                viewModel.placeCallWithOption(req.number, option)
+            },
+            onDismiss = { viewModel.dismissLinePicker() }
+        )
+    }
+
+    // Long-Press Context Menu on Call Log Items (navigates to full-screen pages + Dual-SIM options)
     longPressedLogItem?.let { item ->
         CallLogLongPressMenuDialog(
             item = item,
@@ -592,10 +793,14 @@ fun PulsePhoneApp(
             sim2Label = simHardwareInfo.sim2Label,
             prefs = prefs,
             onCallWithSim = { simSlot -> viewModel.placeCallNow(item.number, simSlot) },
-            onOpenPreview = { previewLogItem = item },
-            onOpenDetails = { detailsLogItem = item },
-            onOpenHistory = { historyLogItem = item },
+            onOpenContactProfile = { pushDetailRoute(CallLogDetailRoute.ContactProfile(item)) },
+            onOpenDetails = { pushDetailRoute(CallLogDetailRoute.CallDetails(item)) },
+            onOpenHistory = { pushDetailRoute(CallLogDetailRoute.CallHistory(item)) },
+            onOpenPhotoPopup = {
+                enlargedPhotoState = EnlargedPhotoTarget(item.displayName, item.number, item.photoUri, sourceItem = item)
+            },
             onEditBeforeCall = {
+                detailRouteStack = emptyList()
                 viewModel.setDialQuery(item.number)
                 if (AppTab.PHONE in prefs.activeOrderedTabs) {
                     selectedTab = AppTab.PHONE
@@ -609,54 +814,16 @@ fun PulsePhoneApp(
         )
     }
 
-    // User / Contact Preview Dialog
-    previewLogItem?.let { item ->
-        val matched = contacts.firstOrNull {
-            T9SearchEngine.numberMatchKey(it.primaryNumber) == T9SearchEngine.numberMatchKey(item.number)
-        }
-        CallLogUserPreviewDialog(
-            item = item,
-            matchedContact = matched,
-            isDualSimAvailable = isDualSimAvailable,
-            sim1Label = simHardwareInfo.sim1Label,
-            sim2Label = simHardwareInfo.sim2Label,
-            onCallWithSim = { simSlot -> viewModel.placeCallNow(item.number, simSlot) },
-            onEditOrSaveContact = {
-                if (matched != null) {
-                    editingContact = matched
-                } else {
-                    creatingContactPrefill = item.displayName.takeIf { it != item.number }.orEmpty() to item.number
-                }
+    // Enlarged Photo Popup — shown ONLY when viewing a customer's enlarged photo
+    enlargedPhotoState?.let { target ->
+        EnlargedPhotoPopup(
+            displayName = target.displayName,
+            number = target.number,
+            photoUri = target.photoUri,
+            onOpenContactProfile = target.sourceItem?.let { src ->
+                { pushDetailRoute(CallLogDetailRoute.ContactProfile(src)) }
             },
-            onOpenDetails = { detailsLogItem = item },
-            onOpenHistory = { historyLogItem = item },
-            onDismiss = { previewLogItem = null }
-        )
-    }
-
-    // Call Details Dialog
-    detailsLogItem?.let { item ->
-        CallLogDetailsDialog(
-            item = item,
-            isDualSimAvailable = isDualSimAvailable,
-            sim1Label = simHardwareInfo.sim1Label,
-            sim2Label = simHardwareInfo.sim2Label,
-            onCallWithSim = { simSlot -> viewModel.placeCallNow(item.number, simSlot) },
-            onOpenHistory = { historyLogItem = item },
-            onDismiss = { detailsLogItem = null }
-        )
-    }
-
-    // Full Chronological Call History Dialog
-    historyLogItem?.let { item ->
-        CallLogHistoryDialog(
-            item = item,
-            rawCallLogs = rawCallLogs,
-            isDualSimAvailable = isDualSimAvailable,
-            sim1Label = simHardwareInfo.sim1Label,
-            sim2Label = simHardwareInfo.sim2Label,
-            onCallWithSim = { simSlot -> viewModel.placeCallNow(item.number, simSlot) },
-            onDismiss = { historyLogItem = null }
+            onDismiss = { enlargedPhotoState = null }
         )
     }
 
@@ -697,7 +864,7 @@ fun PulsePhoneApp(
         )
     }
 
-    // Contact Details / Add-Edit Dialog
+    // Contact Add / Edit Sheet
     if (editingContact != null || creatingContactPrefill != null) {
         ContactEditorDialog(
             initialContact = editingContact,
@@ -713,3 +880,10 @@ fun PulsePhoneApp(
         )
     }
 }
+
+private data class EnlargedPhotoTarget(
+    val displayName: String,
+    val number: String,
+    val photoUri: String?,
+    val sourceItem: DisplayCallLogItem?
+)

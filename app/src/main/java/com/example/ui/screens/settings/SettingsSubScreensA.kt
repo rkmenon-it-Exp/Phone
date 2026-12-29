@@ -316,22 +316,58 @@ fun CallLogDisplaySettingsContent(
     modifier: Modifier = Modifier
 ) {
     LazyColumn(modifier = modifier, contentPadding = PaddingValues(bottom = 28.dp)) {
-        item { SettingsSectionHeader("Call Log Row Tap Action") }
+        item { SettingsSectionHeader("Call Log Tap Zones & Actions") }
         item {
             Text(
-                text = "Choose what happens when you tap a recent call log entry. Long-pressing any row always opens the full context & Dual-SIM menu.",
+                text = "Customize what happens when tapping each area of a call log row. Pages open full-screen; only photos open as an enlarged popup.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
             )
         }
         item {
-            SettingsRadioGroup(
+            SettingsDropdownCard(
+                title = "Avatar Icon Tap",
+                selected = prefs.callLogAvatarTapAction,
                 options = CallLogTapAction.entries,
-                selected = prefs.callLogTapAction,
                 labelProvider = { it.label },
-                subtitleProvider = { it.subtitle },
+                onSelect = { action -> viewModel.updatePreferences { it.copy(callLogAvatarTapAction = action) } }
+            )
+        }
+        item {
+            SettingsDropdownCard(
+                title = "Call Log Row Single-Tap",
+                selected = prefs.callLogTapAction,
+                options = CallLogTapAction.entries,
+                labelProvider = { it.label },
                 onSelect = { action -> viewModel.updatePreferences { it.copy(callLogTapAction = action) } }
+            )
+        }
+        item {
+            SettingsDropdownCard(
+                title = "Right Action Button Tap",
+                selected = prefs.callLogActionButtonTapAction,
+                options = CallLogTapAction.entries,
+                labelProvider = { it.label },
+                onSelect = { action -> viewModel.updatePreferences { it.copy(callLogActionButtonTapAction = action) } }
+            )
+        }
+        item {
+            SettingsDropdownCard(
+                title = "Save Button Tap",
+                selected = prefs.callLogSaveButtonTapAction,
+                options = CallLogTapAction.entries,
+                labelProvider = { it.label },
+                onSelect = { action -> viewModel.updatePreferences { it.copy(callLogSaveButtonTapAction = action) } }
+            )
+        }
+        item {
+            SettingsDropdownCard(
+                title = "Call Log Row Long-Press",
+                selected = prefs.callLogLongPressAction,
+                options = CallLogTapAction.entries,
+                labelProvider = { it.label },
+                onSelect = { action -> viewModel.updatePreferences { it.copy(callLogLongPressAction = action) } }
             )
         }
 

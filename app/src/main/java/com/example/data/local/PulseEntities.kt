@@ -12,6 +12,17 @@ enum class CallDirection {
     VOICEMAIL
 }
 
+enum class CallSource(val label: String) {
+    SIM("SIM"),
+    IP_SIP("IP / SIP")
+}
+
+enum class SipTransport(val label: String) {
+    UDP("UDP"),
+    TCP("TCP"),
+    TLS("TLS")
+}
+
 enum class CallerIdSource(val label: String) {
     WHATSAPP("WhatsApp"),
     TELEGRAM("Telegram"),
@@ -77,7 +88,22 @@ data class CallLogEntity(
     val timestamp: Long = System.currentTimeMillis(),
     val durationSec: Long = 0L,
     val simSlot: Int = 1,
-    val isRead: Boolean = true
+    val isRead: Boolean = true,
+    val sourceType: String = CallSource.SIM.name,
+    val accountId: String? = null,
+    val accountLabel: String? = null
+)
+
+@Entity(tableName = "sip_accounts")
+data class SipAccountEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val label: String,
+    val username: String,
+    val encryptedPassword: String,
+    val domain: String,
+    val port: Int = 5060,
+    val transport: String = SipTransport.UDP.name,
+    val isEnabled: Boolean = true
 )
 
 @Entity(tableName = "caller_id_cache")

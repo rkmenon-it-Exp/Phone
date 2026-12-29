@@ -9,9 +9,12 @@ import androidx.lifecycle.viewModelScope
 import com.example.AppContainer
 import com.example.data.local.CallDirection
 import com.example.data.local.CallLogEntity
+import com.example.data.local.CallSource
 import com.example.data.local.CallerIdSource
 import com.example.data.local.ContactEntity
 import com.example.data.local.ContactGroupEntity
+import com.example.data.local.SipAccountEntity
+import com.example.data.local.SipTransport
 import com.example.data.preferences.AppTab
 import com.example.data.preferences.InCallActionButton
 import com.example.data.preferences.PulsePhonePreferences
@@ -21,6 +24,11 @@ import com.example.data.repository.DisplayCallLogItem
 import com.example.data.repository.SimHardwareInfo
 import com.example.data.repository.T9SearchEngine
 import com.example.data.repository.T9SearchResult
+import com.example.sip.SipCoreManager
+import com.example.sip.SipCredentialCrypto
+import com.example.sip.SipForegroundService
+import com.example.sip.SipRegistrationStatus
+import com.example.telecom.CallOption
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -38,8 +46,15 @@ enum class RecentsFilter(val label: String) {
     INCOMING("Incoming"),
     OUTGOING("Outgoing"),
     SIM_1("SIM 1"),
-    SIM_2("SIM 2")
+    SIM_2("SIM 2"),
+    IP_SIP("IP / SIP")
 }
+
+data class LinePickerRequest(
+    val displayName: String,
+    val number: String,
+    val lastUsedOptionKey: String?
+)
 
 class PulsePhoneViewModel(private val container: AppContainer) : ViewModel() {
 
@@ -67,12 +82,141 @@ class PulsePhoneViewModel(private val container: AppContainer) : ViewModel() {
     private val _simHardwareInfo = MutableStateFlow(container.dialerContactsRepository.detectSimHardware())
     val simHardwareInfo: StateFlow<SimHardwareInfo> = _simHardwareInfo.asStateFlow()
 
+    val sipAccounts: StateFlow<List<SipAccountEntity>> = container.database.sipAccountDao().observeAllAccounts()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val sipRegistrationStates: StateFlow<Map<Long, SipRegistrationStatus>> = SipCoreManager.registrationStates
+
+    val availableCallOptions: StateFlow<List<CallOption>> = combine(
+        _simHardwareInfo,
+        preferences,
+        sipAccounts,
+        sipRegistrationStates
+    ) { hardware, prefs, accounts, regStates ->
+        val options = mutableListOf<CallOption>()
+        options.add(
+            CallOption.Sim(
+                subId = hardware.sim1SubId,
+                slotIndex = 1,
+                label = hardware.sim1Label
+            )
+        )
+        if (hardware.isDualSimAvailable || prefs.forceShowDualSimPreview) {
+            options.add(
+                CallOption.Sim(
+                    subId = hardware.sim2SubId,
+                    slotIndex = 2,
+                    label = hardware.sim2Label
+                )
+            )
+        }
+        if (prefs.sipEnabled) {
+            accounts.filter { it.isEnabled }.forEach { acc ->
+                val isRegistered = regStates[acc.id]?.isConnected == true
+                options.add(
+                    CallOption.Sip(
+                        accountId = acc.id,
+                        label = acc.label,
+                        isRegistered = isRegistered
+                    )
+                )
+            }
+        }
+        options
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    private val _pendingLinePicker = MutableStateFlow<LinePickerRequest?>(null)
+    val pendingLinePicker: StateFlow<LinePickerRequest?> = _pendingLinePicker.asStateFlow()
+
     fun refreshSimHardware() {
         _simHardwareInfo.value = container.dialerContactsRepository.detectSimHardware()
     }
 
     fun isDualSimEffective(prefs: PulsePhonePreferences = preferences.value): Boolean {
         return _simHardwareInfo.value.isDualSimAvailable || prefs.forceShowDualSimPreview
+    }
+
+    fun syncSipEngine(context: android.content.Context) {
+        viewModelScope.launch {
+            combine(
+                container.preferencesRepository.preferencesFlow,
+                container.database.sipAccountDao().observeAllAccounts()
+            ) { prefs, accounts -> prefs.sipEnabled to accounts }
+                .collect { (enabled, accounts) ->
+                    if (enabled && accounts.any { it.isEnabled }) {
+                        SipForegroundService.start(context)
+                        SipCoreManager.syncAccounts(true, accounts)
+                    } else {
+                        SipCoreManager.stopAndUnregisterAll()
+                        SipForegroundService.stop(context)
+                    }
+                }
+        }
+    }
+
+    fun setSipEnabled(enabled: Boolean) {
+        updatePreferences { it.copy(sipEnabled = enabled) }
+        if (!enabled) {
+            SipCoreManager.stopAndUnregisterAll()
+            _messages.tryEmit("SIP / IP Calling turned off.")
+        }
+    }
+
+    fun addSipAccount(
+        label: String,
+        username: String,
+        password: String,
+        domain: String,
+        port: Int,
+        transport: SipTransport
+    ) {
+        viewModelScope.launch {
+            val encrypted = SipCredentialCrypto.encrypt(password)
+            val entity = SipAccountEntity(
+                label = label.ifBlank { "IP" },
+                username = username.trim(),
+                encryptedPassword = encrypted,
+                domain = domain.trim(),
+                port = port.takeIf { it in 1..65535 } ?: 5060,
+                transport = transport.name,
+                isEnabled = true
+            )
+            container.database.sipAccountDao().upsertAccount(entity)
+            _messages.tryEmit("Added ${entity.label} (${entity.domain}).")
+        }
+    }
+
+    fun toggleSipAccountEnabled(accountId: Long, enabled: Boolean) {
+        viewModelScope.launch {
+            container.database.sipAccountDao().setEnabled(accountId, enabled)
+            if (!enabled) {
+                SipCoreManager.unregisterAndRemoveAccount(accountId)
+            }
+        }
+    }
+
+    fun deleteSipAccount(accountId: Long) {
+        viewModelScope.launch {
+            // 1. Unregister and remove from Linphone Core first
+            SipCoreManager.unregisterAndRemoveAccount(accountId)
+            // 2. Delete from Room Database (Flow updates Dialpad & Line Picker immediately)
+            container.database.sipAccountDao().deleteById(accountId)
+            _messages.tryEmit("SIP account removed.")
+        }
+    }
+
+    fun dismissLinePicker() {
+        _pendingLinePicker.value = null
+    }
+
+    fun placeCallWithOption(number: String, option: CallOption) {
+        _pendingLinePicker.value = null
+        _pendingSimChoiceNumber.value = null
+        viewModelScope.launch {
+            val result = container.callDispatcher.placeCall(number, option)
+            result.onSuccess { msg -> _messages.tryEmit(msg) }
+                .onFailure { err -> _messages.tryEmit(err.message ?: "Unable to place call.") }
+        }
     }
 
     val displayCallLogs: StateFlow<List<DisplayCallLogItem>> = combine(
@@ -191,24 +335,36 @@ class PulsePhoneViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     /**
-     * Quick-callback from a recent call log item: calls back on the exact SIM used in that log
-     * when Dual-SIM is available and rememberLastUsedSim is ON; falls back to SIM 1 on single-SIM devices.
+     * Quick-callback from a recent call log item:
+     * - If only 1 SIM is active and 0 SIP accounts are enabled/present -> direct call on that SIM.
+     * - Otherwise -> open Material 3 Line Picker bottom sheet highlighting the last-used line at the top.
      */
     fun callBackFromRecentLog(item: DisplayCallLogItem) {
-        val prefs = preferences.value
-        if (!isDualSimEffective(prefs)) {
-            placeCallNow(item.number, 1)
+        val options = availableCallOptions.value
+        val sipOptions = options.filterIsInstance<CallOption.Sip>()
+        val simOptions = options.filterIsInstance<CallOption.Sim>()
+
+        if (simOptions.size <= 1 && sipOptions.isEmpty()) {
+            val singleSim = simOptions.firstOrNull()
+            if (singleSim != null) {
+                placeCallWithOption(item.number, singleSim)
+            } else {
+                placeCallNow(item.number, 1)
+            }
             return
         }
-        if (prefs.rememberLastUsedSim) {
-            placeCallNow(item.number, item.simSlot.coerceIn(1, 2))
+
+        // Compute last-used option key from this log item (or latest matching log)
+        val lastKey = if (item.sourceType == CallSource.IP_SIP.name && !item.accountId.isNullOrBlank()) {
+            "sip_${item.accountId}"
         } else {
-            when (prefs.simCallingMode) {
-                SimCallingMode.ASK_EVERY_TIME -> _pendingSimChoiceNumber.value = item.number
-                SimCallingMode.SINGLE_DEFAULT_SIM,
-                SimCallingMode.DUAL_SIM_SPLIT -> placeCallNow(item.number, prefs.defaultSimSlot)
-            }
+            options.firstOrNull { it is CallOption.Sim && it.slotIndex == item.simSlot }?.optionKey
         }
+        _pendingLinePicker.value = LinePickerRequest(
+            displayName = item.displayName,
+            number = item.number,
+            lastUsedOptionKey = lastKey
+        )
     }
 
     fun placeCallNow(number: String, simSlot: Int) {

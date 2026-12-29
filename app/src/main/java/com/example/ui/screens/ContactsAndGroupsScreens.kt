@@ -350,27 +350,38 @@ fun RecentsTabScreen(
     callLogs: List<DisplayCallLogItem>,
     totalRawLogsCount: Int,
     isDualSimAvailable: Boolean,
+    onCallLogAvatarClick: (DisplayCallLogItem) -> Unit,
     onCallLogRowClick: (DisplayCallLogItem) -> Unit,
     onCallLogRowLongClick: (DisplayCallLogItem) -> Unit,
     onQuickCallLogItem: (DisplayCallLogItem) -> Unit,
-    onOneTapSaveContact: (String, String, String?) -> Unit,
+    onCallLogSaveClick: (DisplayCallLogItem) -> Unit,
     onLookupUnknown: (String) -> Unit,
     onDeleteCallLog: (DisplayCallLogItem) -> Unit,
     modifier: Modifier = Modifier
 ) {
     var filter by rememberSaveable { mutableStateOf(RecentsFilter.ALL) }
 
-    LaunchedEffect(isDualSimAvailable) {
+    val hasIpLogs = remember(callLogs) {
+        callLogs.any { it.sourceType == com.example.data.local.CallSource.IP_SIP.name }
+    }
+    val showIpFilter = prefs.sipEnabled || hasIpLogs
+
+    LaunchedEffect(isDualSimAvailable, showIpFilter) {
         if (!isDualSimAvailable && (filter == RecentsFilter.SIM_1 || filter == RecentsFilter.SIM_2)) {
+            filter = RecentsFilter.ALL
+        }
+        if (!showIpFilter && filter == RecentsFilter.IP_SIP) {
             filter = RecentsFilter.ALL
         }
     }
 
-    val visibleFilters = remember(isDualSimAvailable) {
-        if (isDualSimAvailable) {
-            RecentsFilter.entries
-        } else {
-            RecentsFilter.entries.filter { it != RecentsFilter.SIM_1 && it != RecentsFilter.SIM_2 }
+    val visibleFilters = remember(isDualSimAvailable, showIpFilter) {
+        RecentsFilter.entries.filter { f ->
+            when (f) {
+                RecentsFilter.SIM_1, RecentsFilter.SIM_2 -> isDualSimAvailable
+                RecentsFilter.IP_SIP -> showIpFilter
+                else -> true
+            }
         }
     }
 
@@ -380,8 +391,9 @@ fun RecentsTabScreen(
             RecentsFilter.MISSED -> callLogs.filter { it.direction == CallDirection.MISSED || it.direction == CallDirection.REJECTED }
             RecentsFilter.INCOMING -> callLogs.filter { it.direction == CallDirection.INCOMING }
             RecentsFilter.OUTGOING -> callLogs.filter { it.direction == CallDirection.OUTGOING }
-            RecentsFilter.SIM_1 -> callLogs.filter { it.simSlot == 1 }
-            RecentsFilter.SIM_2 -> callLogs.filter { it.simSlot == 2 }
+            RecentsFilter.SIM_1 -> callLogs.filter { it.sourceType != com.example.data.local.CallSource.IP_SIP.name && it.simSlot == 1 }
+            RecentsFilter.SIM_2 -> callLogs.filter { it.sourceType != com.example.data.local.CallSource.IP_SIP.name && it.simSlot == 2 }
+            RecentsFilter.IP_SIP -> callLogs.filter { it.sourceType == com.example.data.local.CallSource.IP_SIP.name }
         }
     }
 
@@ -435,10 +447,11 @@ fun RecentsTabScreen(
                         item = item,
                         prefs = prefs,
                         isDualSimAvailable = isDualSimAvailable,
+                        onAvatarClick = { onCallLogAvatarClick(item) },
                         onRowClick = { onCallLogRowClick(item) },
                         onRowLongClick = { onCallLogRowLongClick(item) },
                         onQuickCall = { onQuickCallLogItem(item) },
-                        onOneTapSave = { onOneTapSaveContact(item.displayName, item.number, item.photoUri) },
+                        onOneTapSave = { onCallLogSaveClick(item) },
                         onLookupUnknown = { onLookupUnknown(item.number) },
                         onDelete = { onDeleteCallLog(item) }
                     )

@@ -55,6 +55,9 @@ class LocalTransferManager(
                         put("timestamp", log.timestamp)
                         put("durationSec", log.durationSec)
                         put("simSlot", log.simSlot)
+                        put("sourceType", log.sourceType)
+                        put("accountId", log.accountId ?: "")
+                        put("accountLabel", log.accountLabel ?: "")
                     }
                 )
             }
@@ -73,7 +76,7 @@ class LocalTransferManager(
         runCatching {
             val logs = callLogDao.getAllCallLogsOnce()
             val sb = StringBuilder()
-            sb.appendLine("number,name,direction,timestamp,duration_sec,sim_slot")
+            sb.appendLine("number,name,direction,timestamp,duration_sec,sim_slot,source_type,account_id,account_label")
             logs.forEach { log ->
                 sb.appendLine(
                     listOf(
@@ -82,7 +85,10 @@ class LocalTransferManager(
                         escapeCsv(log.direction),
                         log.timestamp.toString(),
                         log.durationSec.toString(),
-                        log.simSlot.toString()
+                        log.simSlot.toString(),
+                        escapeCsv(log.sourceType),
+                        escapeCsv(log.accountId.orEmpty()),
+                        escapeCsv(log.accountLabel.orEmpty())
                     ).joinToString(",")
                 )
             }
@@ -109,7 +115,11 @@ class LocalTransferManager(
                             direction = obj.optString("direction", "OUTGOING"),
                             timestamp = obj.optLong("timestamp", System.currentTimeMillis()),
                             durationSec = obj.optLong("durationSec", 0L),
-                            simSlot = obj.optInt("simSlot", 1).coerceIn(1, 2)
+                            simSlot = obj.optInt("simSlot", 1).coerceIn(1, 2),
+                            sourceType = obj.optString("sourceType", com.example.data.local.CallSource.SIM.name)
+                                .ifBlank { com.example.data.local.CallSource.SIM.name },
+                            accountId = obj.optString("accountId").takeIf { it.isNotBlank() },
+                            accountLabel = obj.optString("accountLabel").takeIf { it.isNotBlank() }
                         )
                     )
                 }
@@ -128,7 +138,11 @@ class LocalTransferManager(
                                     direction = cols.getOrNull(2)?.ifBlank { "OUTGOING" } ?: "OUTGOING",
                                     timestamp = cols.getOrNull(3)?.toLongOrNull() ?: System.currentTimeMillis(),
                                     durationSec = cols.getOrNull(4)?.toLongOrNull() ?: 0L,
-                                    simSlot = cols.getOrNull(5)?.toIntOrNull()?.coerceIn(1, 2) ?: 1
+                                    simSlot = cols.getOrNull(5)?.toIntOrNull()?.coerceIn(1, 2) ?: 1,
+                                    sourceType = cols.getOrNull(6)?.ifBlank { com.example.data.local.CallSource.SIM.name }
+                                        ?: com.example.data.local.CallSource.SIM.name,
+                                    accountId = cols.getOrNull(7)?.takeIf { it.isNotBlank() },
+                                    accountLabel = cols.getOrNull(8)?.takeIf { it.isNotBlank() }
                                 )
                             )
                         }

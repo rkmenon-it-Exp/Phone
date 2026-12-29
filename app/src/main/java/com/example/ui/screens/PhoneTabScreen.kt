@@ -62,13 +62,17 @@ fun PhoneTabScreen(
     isDualSimAvailable: Boolean,
     sim1Label: String,
     sim2Label: String,
+    callOptions: List<com.example.telecom.CallOption> = emptyList(),
+    onCallWithOption: ((String, com.example.telecom.CallOption) -> Unit)? = null,
     onAppendChar: (Char) -> Unit,
     onBackspace: () -> Unit,
     onClear: () -> Unit,
     onCallNumber: (String, Int?) -> Unit,
+    onCallLogAvatarClick: (DisplayCallLogItem) -> Unit,
     onCallLogRowClick: (DisplayCallLogItem) -> Unit,
     onCallLogRowLongClick: (DisplayCallLogItem) -> Unit,
     onQuickCallLogItem: (DisplayCallLogItem) -> Unit,
+    onCallLogSaveClick: (DisplayCallLogItem) -> Unit,
     onOpenContactByNumber: (String, String) -> Unit,
     onOneTapSaveContact: (String, String, String?) -> Unit,
     onLookupUnknown: (String) -> Unit,
@@ -227,10 +231,11 @@ fun PhoneTabScreen(
                                 item = item,
                                 prefs = prefs,
                                 isDualSimAvailable = isDualSimAvailable,
+                                onAvatarClick = { onCallLogAvatarClick(item) },
                                 onRowClick = { onCallLogRowClick(item) },
                                 onRowLongClick = { onCallLogRowLongClick(item) },
                                 onQuickCall = { onQuickCallLogItem(item) },
-                                onOneTapSave = { onOneTapSaveContact(item.displayName, item.number, item.photoUri) },
+                                onOneTapSave = { onCallLogSaveClick(item) },
                                 onLookupUnknown = { onLookupUnknown(item.number) },
                                 onDelete = { onDeleteCallLog(item) }
                             )
@@ -248,9 +253,20 @@ fun PhoneTabScreen(
                 CustomizableT9Dialpad(
                     query = dialedQuery,
                     prefs = prefs,
+                    topMatchedContactName = t9Results.firstOrNull()?.displayName,
                     isDualSimAvailable = isDualSimAvailable,
                     sim1Label = sim1Label,
                     sim2Label = sim2Label,
+                    callOptions = callOptions,
+                    onCallWithOption = onCallWithOption?.let { callback ->
+                        { option ->
+                            if (dialedQuery.isNotBlank()) {
+                                callback(dialedQuery, option)
+                            } else if (callLogs.isNotEmpty()) {
+                                callLogs.first().number.forEach { onAppendChar(it) }
+                            }
+                        }
+                    },
                     onAppendChar = onAppendChar,
                     onBackspace = onBackspace,
                     onClear = onClear,

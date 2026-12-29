@@ -88,6 +88,9 @@ import kotlin.math.roundToInt
 fun InCallScreen(
     callState: ActiveCallUiState,
     prefs: PulsePhonePreferences,
+    isDualSimAvailable: Boolean = true,
+    sim1Label: String = "SIM 1",
+    sim2Label: String = "SIM 2",
     onAnswer: () -> Unit,
     onDeclineOrEnd: () -> Unit,
     onToggleMute: () -> Unit,
@@ -102,6 +105,7 @@ fun InCallScreen(
     onOneTapSaveContact: () -> Unit
 ) {
     val simColor = if (callState.simSlot == 1) Sim1OceanBlue else Sim2DeepTeal
+    val currentSimLabel = if (callState.simSlot == 1) sim1Label else sim2Label
 
     Box(
         modifier = Modifier
@@ -168,7 +172,7 @@ fun InCallScreen(
                 .fillMaxSize()
                 .windowInsetsPadding(WindowInsets.safeDrawing)
                 .navigationBarsPadding()
-                .padding(horizontal = 24.dp, vertical = 16.dp),
+                .padding(horizontal = 24.dp, vertical = 10.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             // Top Status Row (SIM Badge + Preview Mode Badge)
@@ -177,27 +181,69 @@ fun InCallScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Surface(
-                    shape = RoundedCornerShape(20.dp),
-                    color = simColor.copy(alpha = 0.22f),
-                    modifier = Modifier.border(1.dp, simColor.copy(alpha = 0.55f), RoundedCornerShape(20.dp))
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                if (callState.callSource == com.example.data.local.CallSource.IP_SIP) {
+                    val ipLabel = callState.accountLabel?.takeIf { it.isNotBlank() } ?: "IP"
+                    AssistChip(
+                        onClick = {},
+                        label = {
+                            Text(
+                                text = "$ipLabel Calling",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Filled.Call,
+                                contentDescription = "$ipLabel Calling",
+                                tint = CallAnswerEmerald,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        },
+                        colors = AssistChipDefaults.assistChipColors(
+                            containerColor = CallAnswerEmerald.copy(alpha = 0.22f)
+                        ),
+                        border = AssistChipDefaults.assistChipBorder(
+                            enabled = true,
+                            borderColor = CallAnswerEmerald.copy(alpha = 0.65f)
+                        ),
+                        modifier = Modifier.testTag("incall_sip_source_chip")
+                    )
+                } else {
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = simColor.copy(alpha = 0.22f),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(20.dp))
+                            .border(1.dp, simColor.copy(alpha = 0.55f), RoundedCornerShape(20.dp))
+                            .then(
+                                if (isDualSimAvailable) {
+                                    Modifier.clickable { onSwitchSim() }
+                                } else {
+                                    Modifier
+                                }
+                            )
+                            .testTag("incall_top_sim_pill")
                     ) {
-                        Icon(
-                            imageVector = Icons.Filled.SimCard,
-                            contentDescription = "SIM ${callState.simSlot}",
-                            tint = simColor,
-                            modifier = Modifier.size(15.dp)
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = "SIM ${callState.simSlot}",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = Color.White
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.SimCard,
+                                contentDescription = currentSimLabel,
+                                tint = simColor,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = currentSimLabel,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = Color.White
+                            )
+                        }
                     }
                 }
 
@@ -216,13 +262,14 @@ fun InCallScreen(
                 }
             }
 
-            Spacer(Modifier.height(20.dp))
+            Spacer(Modifier.height(8.dp))
 
-            // 2. Large Circular Avatar mode (when selected)
+            // 2. Large Circular Avatar mode (lifted higher, especially when in-call keypad is visible)
             if (prefs.callerPhotoStyle == CallerPhotoStyle.LARGE_CIRCULAR) {
+                val avatarSize = if (callState.isKeypadVisible) 78.dp else 116.dp
                 Box(
                     modifier = Modifier
-                        .size(132.dp)
+                        .size(avatarSize)
                         .clip(CircleShape)
                         .background(simColor.copy(alpha = 0.25f))
                         .border(2.dp, simColor.copy(alpha = 0.65f), CircleShape),
@@ -238,16 +285,16 @@ fun InCallScreen(
                     } else {
                         Text(
                             text = callState.callerName.take(2).uppercase(Locale.getDefault()),
-                            style = MaterialTheme.typography.displayMedium,
+                            style = if (callState.isKeypadVisible) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.displayMedium,
                             color = Color.White
                         )
                     }
                 }
-                Spacer(Modifier.height(20.dp))
+                Spacer(Modifier.height(if (callState.isKeypadVisible) 8.dp else 12.dp))
             } else if (prefs.callerPhotoStyle == CallerPhotoStyle.FULL_SCREEN_GRADIENT) {
-                Spacer(Modifier.height(48.dp))
+                Spacer(Modifier.height(if (callState.isKeypadVisible) 4.dp else 14.dp))
             } else {
-                Spacer(Modifier.height(28.dp))
+                Spacer(Modifier.height(if (callState.isKeypadVisible) 4.dp else 10.dp))
             }
 
             // Caller Name & Number
@@ -328,6 +375,24 @@ fun InCallScreen(
                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium),
                 color = if (callState.phase == CallPhase.RINGING) Sim2DeepTeal else Color.White.copy(alpha = 0.85f)
             )
+
+            AnimatedVisibility(visible = !callState.statusBanner.isNullOrBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = simColor.copy(alpha = 0.28f),
+                    modifier = Modifier
+                        .padding(top = 8.dp)
+                        .border(1.dp, simColor.copy(alpha = 0.6f), RoundedCornerShape(14.dp))
+                        .testTag("incall_status_banner")
+                ) {
+                    Text(
+                        text = callState.statusBanner.orEmpty(),
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = Color.White,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                    )
+                }
+            }
 
             Spacer(Modifier.weight(1f))
 
@@ -621,11 +686,18 @@ private fun InCallActionGrid(
                         InCallActionButton.BLUETOOTH -> callState.isBluetoothOn
                         InCallActionButton.KEYPAD -> callState.isKeypadVisible
                         InCallActionButton.AUTO_REDIAL -> callState.isAutoRedialArmed
+                        InCallActionButton.CHANGE_SIM -> callState.isSwitchingSim
                         else -> false
+                    }
+                    val tileLabel = if (action == InCallActionButton.CHANGE_SIM) {
+                        val nextSlot = if (callState.simSlot == 1) 2 else 1
+                        "SIM ${callState.simSlot} → $nextSlot"
+                    } else {
+                        action.label
                     }
                     InCallGridTile(
                         icon = iconForAction(action, isActive),
-                        label = action.label,
+                        label = tileLabel,
                         isActive = isActive,
                         onClick = { onActionClick(action) },
                         modifier = Modifier

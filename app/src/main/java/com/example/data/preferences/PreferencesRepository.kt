@@ -54,8 +54,12 @@ class PreferencesRepository(private val context: Context) {
         val AUTO_REDIAL_ATTEMPTS = intPreferencesKey("auto_redial_attempts")
         val AUTO_REDIAL_INTERVAL_SEC = intPreferencesKey("auto_redial_interval_sec")
 
-        // Call Log Display
+        // Call Log Display & Per-Zone Tap Actions
+        val CALL_LOG_AVATAR_TAP_ACTION = stringPreferencesKey("call_log_avatar_tap_action")
         val CALL_LOG_TAP_ACTION = stringPreferencesKey("call_log_tap_action")
+        val CALL_LOG_ACTION_BUTTON_TAP_ACTION = stringPreferencesKey("call_log_action_button_tap_action")
+        val CALL_LOG_SAVE_BUTTON_TAP_ACTION = stringPreferencesKey("call_log_save_button_tap_action")
+        val CALL_LOG_LONG_PRESS_ACTION = stringPreferencesKey("call_log_long_press_action")
         val SHOW_LOG_AVATAR = booleanPreferencesKey("show_log_avatar")
         val SHOW_CALL_COUNT_BADGE = booleanPreferencesKey("show_call_count_badge")
         val SHOW_CALL_DIRECTION_ARROW = booleanPreferencesKey("show_call_direction_arrow")
@@ -105,6 +109,9 @@ class PreferencesRepository(private val context: Context) {
         val DRIVE_BACKUP_WIFI_ONLY = booleanPreferencesKey("drive_backup_wifi_only")
         val LAST_CONTACTS_SYNC = longPreferencesKey("last_contacts_sync")
         val LAST_DRIVE_BACKUP = longPreferencesKey("last_drive_backup")
+
+        // SIP / IP Calling
+        val SIP_ENABLED = booleanPreferencesKey("sip_enabled")
     }
 
     val preferencesFlow: Flow<PulsePhonePreferences> = context.pulseDataStore.data
@@ -151,7 +158,11 @@ class PreferencesRepository(private val context: Context) {
             autoRedialAttempts = (p[Keys.AUTO_REDIAL_ATTEMPTS] ?: default.autoRedialAttempts).coerceIn(1, 20),
             autoRedialIntervalSeconds = (p[Keys.AUTO_REDIAL_INTERVAL_SEC] ?: default.autoRedialIntervalSeconds).coerceIn(5, 60),
 
-            callLogTapAction = parseEnum(p[Keys.CALL_LOG_TAP_ACTION], default.callLogTapAction),
+            callLogAvatarTapAction = parseTapAction(p[Keys.CALL_LOG_AVATAR_TAP_ACTION], default.callLogAvatarTapAction),
+            callLogTapAction = parseTapAction(p[Keys.CALL_LOG_TAP_ACTION], default.callLogTapAction),
+            callLogActionButtonTapAction = parseTapAction(p[Keys.CALL_LOG_ACTION_BUTTON_TAP_ACTION], default.callLogActionButtonTapAction),
+            callLogSaveButtonTapAction = parseTapAction(p[Keys.CALL_LOG_SAVE_BUTTON_TAP_ACTION], default.callLogSaveButtonTapAction),
+            callLogLongPressAction = parseTapAction(p[Keys.CALL_LOG_LONG_PRESS_ACTION], default.callLogLongPressAction),
             showLogAvatar = p[Keys.SHOW_LOG_AVATAR] ?: default.showLogAvatar,
             showCallCountBadge = p[Keys.SHOW_CALL_COUNT_BADGE] ?: default.showCallCountBadge,
             showCallDirectionArrow = p[Keys.SHOW_CALL_DIRECTION_ARROW] ?: default.showCallDirectionArrow,
@@ -195,7 +206,8 @@ class PreferencesRepository(private val context: Context) {
             driveBackupFrequency = parseEnum(p[Keys.DRIVE_BACKUP_FREQUENCY], default.driveBackupFrequency),
             driveBackupWifiOnly = p[Keys.DRIVE_BACKUP_WIFI_ONLY] ?: default.driveBackupWifiOnly,
             lastContactsSyncMillis = p[Keys.LAST_CONTACTS_SYNC] ?: 0L,
-            lastDriveBackupMillis = p[Keys.LAST_DRIVE_BACKUP] ?: 0L
+            lastDriveBackupMillis = p[Keys.LAST_DRIVE_BACKUP] ?: 0L,
+            sipEnabled = p[Keys.SIP_ENABLED] ?: default.sipEnabled
         )
     }
 
@@ -234,7 +246,11 @@ class PreferencesRepository(private val context: Context) {
             p[Keys.AUTO_REDIAL_ATTEMPTS] = prefs.autoRedialAttempts.coerceIn(1, 20)
             p[Keys.AUTO_REDIAL_INTERVAL_SEC] = prefs.autoRedialIntervalSeconds.coerceIn(5, 60)
 
+            p[Keys.CALL_LOG_AVATAR_TAP_ACTION] = prefs.callLogAvatarTapAction.name
             p[Keys.CALL_LOG_TAP_ACTION] = prefs.callLogTapAction.name
+            p[Keys.CALL_LOG_ACTION_BUTTON_TAP_ACTION] = prefs.callLogActionButtonTapAction.name
+            p[Keys.CALL_LOG_SAVE_BUTTON_TAP_ACTION] = prefs.callLogSaveButtonTapAction.name
+            p[Keys.CALL_LOG_LONG_PRESS_ACTION] = prefs.callLogLongPressAction.name
             p[Keys.SHOW_LOG_AVATAR] = prefs.showLogAvatar
             p[Keys.SHOW_CALL_COUNT_BADGE] = prefs.showCallCountBadge
             p[Keys.SHOW_CALL_DIRECTION_ARROW] = prefs.showCallDirectionArrow
@@ -279,6 +295,7 @@ class PreferencesRepository(private val context: Context) {
             p[Keys.DRIVE_BACKUP_WIFI_ONLY] = prefs.driveBackupWifiOnly
             p[Keys.LAST_CONTACTS_SYNC] = prefs.lastContactsSyncMillis
             p[Keys.LAST_DRIVE_BACKUP] = prefs.lastDriveBackupMillis
+            p[Keys.SIP_ENABLED] = prefs.sipEnabled
         }
     }
 
@@ -343,7 +360,11 @@ class PreferencesRepository(private val context: Context) {
         put("autoRedialEnabled", prefs.autoRedialEnabled)
         put("autoRedialAttempts", prefs.autoRedialAttempts)
         put("autoRedialIntervalSeconds", prefs.autoRedialIntervalSeconds)
+        put("callLogAvatarTapAction", prefs.callLogAvatarTapAction.name)
         put("callLogTapAction", prefs.callLogTapAction.name)
+        put("callLogActionButtonTapAction", prefs.callLogActionButtonTapAction.name)
+        put("callLogSaveButtonTapAction", prefs.callLogSaveButtonTapAction.name)
+        put("callLogLongPressAction", prefs.callLogLongPressAction.name)
         put("showLogAvatar", prefs.showLogAvatar)
         put("showCallCountBadge", prefs.showCallCountBadge)
         put("showCallDirectionArrow", prefs.showCallDirectionArrow)
@@ -376,6 +397,7 @@ class PreferencesRepository(private val context: Context) {
         put("driveAutoBackupEnabled", prefs.driveAutoBackupEnabled)
         put("driveBackupFrequency", prefs.driveBackupFrequency.name)
         put("driveBackupWifiOnly", prefs.driveBackupWifiOnly)
+        put("sipEnabled", prefs.sipEnabled)
     }
 
     suspend fun importFromJson(json: JSONObject) {
@@ -426,7 +448,11 @@ class PreferencesRepository(private val context: Context) {
                 autoRedialEnabled = json.optBoolean("autoRedialEnabled", cur.autoRedialEnabled),
                 autoRedialAttempts = json.optInt("autoRedialAttempts", cur.autoRedialAttempts),
                 autoRedialIntervalSeconds = json.optInt("autoRedialIntervalSeconds", cur.autoRedialIntervalSeconds),
-                callLogTapAction = parseEnum(json.optString("callLogTapAction"), cur.callLogTapAction),
+                callLogAvatarTapAction = parseTapAction(json.optString("callLogAvatarTapAction"), cur.callLogAvatarTapAction),
+                callLogTapAction = parseTapAction(json.optString("callLogTapAction"), cur.callLogTapAction),
+                callLogActionButtonTapAction = parseTapAction(json.optString("callLogActionButtonTapAction"), cur.callLogActionButtonTapAction),
+                callLogSaveButtonTapAction = parseTapAction(json.optString("callLogSaveButtonTapAction"), cur.callLogSaveButtonTapAction),
+                callLogLongPressAction = parseTapAction(json.optString("callLogLongPressAction"), cur.callLogLongPressAction),
                 showLogAvatar = json.optBoolean("showLogAvatar", cur.showLogAvatar),
                 showCallCountBadge = json.optBoolean("showCallCountBadge", cur.showCallCountBadge),
                 showCallDirectionArrow = json.optBoolean("showCallDirectionArrow", cur.showCallDirectionArrow),
@@ -458,9 +484,16 @@ class PreferencesRepository(private val context: Context) {
                 googleContactsWifiOnly = json.optBoolean("googleContactsWifiOnly", cur.googleContactsWifiOnly),
                 driveAutoBackupEnabled = json.optBoolean("driveAutoBackupEnabled", cur.driveAutoBackupEnabled),
                 driveBackupFrequency = parseEnum(json.optString("driveBackupFrequency"), cur.driveBackupFrequency),
-                driveBackupWifiOnly = json.optBoolean("driveBackupWifiOnly", cur.driveBackupWifiOnly)
+                driveBackupWifiOnly = json.optBoolean("driveBackupWifiOnly", cur.driveBackupWifiOnly),
+                sipEnabled = json.optBoolean("sipEnabled", cur.sipEnabled)
             )
         )
+    }
+
+    private fun parseTapAction(raw: String?, fallback: CallLogTapAction): CallLogTapAction {
+        if (raw.isNullOrBlank()) return fallback
+        if (raw == "USER_PREVIEW") return CallLogTapAction.CONTACT_PROFILE
+        return runCatching { CallLogTapAction.valueOf(raw) }.getOrDefault(fallback)
     }
 
     private inline fun <reified T : Enum<T>> parseEnum(raw: String?, fallback: T): T {

@@ -6,6 +6,8 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -63,6 +65,7 @@ import com.example.ui.theme.Sim2DeepTeal
 fun CallLogItemRow(
     item: DisplayCallLogItem,
     prefs: PulsePhonePreferences,
+    onAvatarClick: () -> Unit = {},
     onRowClick: () -> Unit,
     onRowLongClick: () -> Unit = {},
     onQuickCall: () -> Unit,
@@ -90,12 +93,21 @@ fun CallLogItemRow(
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (prefs.showLogAvatar) {
-                ContactAvatar(
-                    name = item.displayName,
-                    photoUri = item.photoUri,
-                    size = 44.dp
-                )
-                Spacer(Modifier.width(12.dp))
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onAvatarClick)
+                        .testTag("call_log_avatar_${item.representativeId}"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    ContactAvatar(
+                        name = item.displayName,
+                        photoUri = item.photoUri,
+                        size = 44.dp
+                    )
+                }
+                Spacer(Modifier.width(10.dp))
             }
 
             Column(modifier = Modifier.weight(1f)) {
@@ -148,8 +160,16 @@ fun CallLogItemRow(
                     if (prefs.showCallDirectionArrow) {
                         CallDirectionIcon(direction = item.direction)
                     }
-                    if (prefs.showSimBadge && isDualSimAvailable) {
-                        SimSlotBadge(simSlot = item.simSlot)
+                    if (prefs.showSimBadge) {
+                        val isSipLine = item.sourceType == com.example.data.local.CallSource.IP_SIP.name
+                        val badgeLabel = item.accountLabel?.takeIf { it.isNotBlank() } ?: "SIM ${item.simSlot}"
+                        if (isSipLine || isDualSimAvailable) {
+                            LineSourceBadge(
+                                label = badgeLabel,
+                                isSip = isSipLine,
+                                simSlot = item.simSlot
+                            )
+                        }
                     }
                     if (item.displayName != item.number) {
                         Text(
@@ -262,9 +282,12 @@ private val DialpadRows = listOf(
 fun CustomizableT9Dialpad(
     query: String,
     prefs: PulsePhonePreferences,
+    topMatchedContactName: String? = null,
     isDualSimAvailable: Boolean = false,
     sim1Label: String = "SIM 1",
     sim2Label: String = "SIM 2",
+    callOptions: List<com.example.telecom.CallOption> = emptyList(),
+    onCallWithOption: ((com.example.telecom.CallOption) -> Unit)? = null,
     onAppendChar: (Char) -> Unit,
     onBackspace: () -> Unit,
     onClear: () -> Unit,
@@ -295,13 +318,13 @@ fun CustomizableT9Dialpad(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 10.dp)
+                .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 10.dp)
         ) {
-            // Number Input Bar
+            // Elevated Contact Name & Dialed Number Header (lifted higher up above the numeric keys)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 4.dp, vertical = 4.dp),
+                    .padding(start = 2.dp, end = 2.dp, top = 0.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(
@@ -315,16 +338,31 @@ fun CustomizableT9Dialpad(
                     )
                 }
 
-                Box(
-                    modifier = Modifier.weight(1f),
-                    contentAlignment = Alignment.Center
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(bottom = 4.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
                 ) {
+                    if (query.isNotEmpty() && !topMatchedContactName.isNullOrBlank()) {
+                        Text(
+                            text = topMatchedContactName,
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.testTag("dialpad_contact_name_display")
+                        )
+                    }
                     Text(
                         text = query.ifEmpty { if (prefs.t9SearchEnabled) "Type number or T9 name" else "Enter number" },
                         style = if (query.isEmpty()) {
                             MaterialTheme.typography.bodyMedium
                         } else {
-                            MaterialTheme.typography.headlineMedium.copy(fontSize = (26f * prefs.dialpadFontScale).coerceIn(20f, 34f).sp)
+                            MaterialTheme.typography.headlineMedium.copy(
+                                fontSize = (26f * prefs.dialpadFontScale).coerceIn(20f, 34f).sp,
+                                fontWeight = FontWeight.Bold
+                            )
                         },
                         color = if (query.isEmpty()) {
                             MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
@@ -368,7 +406,7 @@ fun CustomizableT9Dialpad(
 
             HorizontalDivider(
                 color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f),
-                modifier = Modifier.padding(bottom = 8.dp)
+                modifier = Modifier.padding(bottom = 12.dp)
             )
 
             // 4x3 T9 Keypad Grid (Styled dynamically by prefs.numericButtonStyle)
@@ -486,9 +524,110 @@ fun CustomizableT9Dialpad(
 
             Spacer(Modifier.height(12.dp))
 
-            // SIM Calling Action Bar: auto-hides Dual-SIM selection on single-SIM devices
+            // Dynamic Reactive SIM + SIP Calling Action Bar
             val simStyle = prefs.simButtonStyle
-            if (!isDualSimAvailable) {
+            val effectiveOptions = callOptions
+            val sipCount = effectiveOptions.count { it is com.example.telecom.CallOption.Sip }
+            val simCount = effectiveOptions.count { it is com.example.telecom.CallOption.Sim }
+
+            if (effectiveOptions.isNotEmpty() && onCallWithOption != null) {
+                when {
+                    // 1 SIM, 0 SIP -> single full-width green Call button
+                    simCount <= 1 && sipCount == 0 -> {
+                        val singleSim = effectiveOptions.first()
+                        StyledSimCallButton(
+                            label = "Call",
+                            baseColor = CallAnswerEmerald,
+                            style = simStyle,
+                            onClick = { onCallWithOption(singleSim) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("dialpad_call_single_hardware_sim_button")
+                        )
+                    }
+                    // 2 SIMs, 0 SIP -> honor SimCallingMode preferences
+                    simCount == 2 && sipCount == 0 && prefs.simCallingMode != SimCallingMode.DUAL_SIM_SPLIT -> {
+                        if (prefs.simCallingMode == SimCallingMode.SINGLE_DEFAULT_SIM) {
+                            val simColor = if (prefs.defaultSimSlot == 1) Sim1OceanBlue else Sim2DeepTeal
+                            val preferredLabel = if (prefs.defaultSimSlot == 1) sim1Label else sim2Label
+                            StyledSimCallButton(
+                                label = if (prefs.rememberLastUsedSim) "Call (Smart SIM)" else "Call ($preferredLabel)",
+                                baseColor = simColor,
+                                style = simStyle,
+                                onClick = { onCallWithSim(null) },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("dialpad_call_single_sim_button")
+                            )
+                        } else {
+                            StyledSimCallButton(
+                                label = "Call • Choose SIM",
+                                baseColor = CallAnswerEmerald,
+                                style = simStyle,
+                                onClick = { onCallWithSim(null) },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("dialpad_call_ask_sim_button")
+                            )
+                        }
+                    }
+                    // 2 buttons (e.g. SIM 1 + SIM 2, or SIM 1 + IP 1) -> full-width equal Row
+                    effectiveOptions.size <= 2 -> {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            effectiveOptions.forEach { option ->
+                                val baseColor = when (option) {
+                                    is com.example.telecom.CallOption.Sim -> if (option.slotIndex == 1) Sim1OceanBlue else Sim2DeepTeal
+                                    is com.example.telecom.CallOption.Sip -> CallAnswerEmerald
+                                }
+                                val dotColor = (option as? com.example.telecom.CallOption.Sip)?.let {
+                                    if (it.isRegistered) CallAnswerEmerald else CallMissedCrimson
+                                }
+                                StyledSimCallButton(
+                                    label = option.label,
+                                    baseColor = baseColor,
+                                    style = simStyle,
+                                    statusDotColor = dotColor,
+                                    onClick = { onCallWithOption(option) },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("dialpad_call_option_${option.optionKey}")
+                                )
+                            }
+                        }
+                    }
+                    // 3+ buttons (e.g. SIM 1, SIM 2, IP 1, IP 2) -> compact horizontally scrollable pills
+                    else -> {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            effectiveOptions.forEach { option ->
+                                val baseColor = when (option) {
+                                    is com.example.telecom.CallOption.Sim -> if (option.slotIndex == 1) Sim1OceanBlue else Sim2DeepTeal
+                                    is com.example.telecom.CallOption.Sip -> CallAnswerEmerald
+                                }
+                                val dotColor = (option as? com.example.telecom.CallOption.Sip)?.let {
+                                    if (it.isRegistered) CallAnswerEmerald else CallMissedCrimson
+                                }
+                                StyledSimCallButton(
+                                    label = option.label,
+                                    baseColor = baseColor,
+                                    style = simStyle,
+                                    statusDotColor = dotColor,
+                                    compact = true,
+                                    onClick = { onCallWithOption(option) },
+                                    modifier = Modifier.testTag("dialpad_call_option_${option.optionKey}")
+                                )
+                            }
+                        }
+                    }
+                }
+            } else if (!isDualSimAvailable) {
                 StyledSimCallButton(
                     label = "Call",
                     baseColor = CallAnswerEmerald,
@@ -499,58 +638,28 @@ fun CustomizableT9Dialpad(
                         .testTag("dialpad_call_single_hardware_sim_button")
                 )
             } else {
-                when (prefs.simCallingMode) {
-                    SimCallingMode.DUAL_SIM_SPLIT -> {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            StyledSimCallButton(
-                                label = sim1Label,
-                                baseColor = Sim1OceanBlue,
-                                style = simStyle,
-                                onClick = { onCallWithSim(1) },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("dialpad_call_sim1_button")
-                            )
-                            StyledSimCallButton(
-                                label = sim2Label,
-                                baseColor = Sim2DeepTeal,
-                                style = simStyle,
-                                onClick = { onCallWithSim(2) },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("dialpad_call_sim2_button")
-                            )
-                        }
-                    }
-
-                    SimCallingMode.SINGLE_DEFAULT_SIM -> {
-                        val simColor = if (prefs.defaultSimSlot == 1) Sim1OceanBlue else Sim2DeepTeal
-                        val preferredLabel = if (prefs.defaultSimSlot == 1) sim1Label else sim2Label
-                        StyledSimCallButton(
-                            label = if (prefs.rememberLastUsedSim) "Call (Smart SIM)" else "Call ($preferredLabel)",
-                            baseColor = simColor,
-                            style = simStyle,
-                            onClick = { onCallWithSim(null) },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("dialpad_call_single_sim_button")
-                        )
-                    }
-
-                    SimCallingMode.ASK_EVERY_TIME -> {
-                        StyledSimCallButton(
-                            label = "Call • Choose SIM",
-                            baseColor = CallAnswerEmerald,
-                            style = simStyle,
-                            onClick = { onCallWithSim(null) },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("dialpad_call_ask_sim_button")
-                        )
-                    }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    StyledSimCallButton(
+                        label = sim1Label,
+                        baseColor = Sim1OceanBlue,
+                        style = simStyle,
+                        onClick = { onCallWithSim(1) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("dialpad_call_sim1_button")
+                    )
+                    StyledSimCallButton(
+                        label = sim2Label,
+                        baseColor = Sim2DeepTeal,
+                        style = simStyle,
+                        onClick = { onCallWithSim(2) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("dialpad_call_sim2_button")
+                    )
                 }
             }
         }
@@ -563,7 +672,9 @@ fun StyledSimCallButton(
     baseColor: Color,
     style: com.example.data.preferences.IconDesignStyle,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    statusDotColor: Color? = null,
+    compact: Boolean = false
 ) {
     val containerColor = when (style) {
         com.example.data.preferences.IconDesignStyle.GLASS_TRANSPARENCY -> baseColor.copy(alpha = 0.22f)
@@ -601,10 +712,29 @@ fun StyledSimCallButton(
         ),
         border = borderStroke,
         shape = RoundedCornerShape(24.dp),
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(
+            horizontal = if (compact) 14.dp else 16.dp,
+            vertical = 0.dp
+        ),
         modifier = modifier.height(50.dp)
     ) {
-        Icon(Icons.Filled.Call, contentDescription = label, modifier = Modifier.size(19.dp))
-        Spacer(Modifier.width(8.dp))
-        Text(label, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
+        if (statusDotColor != null) {
+            Box(
+                modifier = Modifier
+                    .size(9.dp)
+                    .clip(CircleShape)
+                    .background(statusDotColor)
+            )
+            Spacer(Modifier.width(6.dp))
+        } else {
+            Icon(Icons.Filled.Call, contentDescription = label, modifier = Modifier.size(if (compact) 16.dp else 19.dp))
+            Spacer(Modifier.width(if (compact) 5.dp else 8.dp))
+        }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }

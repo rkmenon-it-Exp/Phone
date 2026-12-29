@@ -12,4 +12,8 @@
     <string name="tab_recents">Recents</string>
     <string name="not_in_contacts">Not in contacts</string>
     <string name="save_to_google_contacts">Save to Google Contacts</string>
+    <string name="sip_connection_service_label">PulsePhone IP Calling</string>
+    <string name="sip_foreground_notification_title">IP Number Active</string>
+    <string name="sip_foreground_notification_text">Keeping your SIP / IP lines ready for calls</string>
+    <string name="sip_foreground_channel_name">SIP / IP Calling Service</string>
 </resources>

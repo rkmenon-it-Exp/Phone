@@ -205,7 +205,10 @@ class DeviceContactsCallLogImporter(
                             direction = direction.name,
                             timestamp = date,
                             durationSec = duration,
-                            simSlot = simSlot
+                            simSlot = simSlot,
+                            sourceType = com.example.data.local.CallSource.SIM.name,
+                            accountId = accountId.takeIf { it.isNotBlank() } ?: "sim_$simSlot",
+                            accountLabel = "SIM $simSlot"
                         )
                     )
                 }

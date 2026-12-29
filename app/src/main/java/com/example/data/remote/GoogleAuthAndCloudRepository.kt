@@ -379,6 +379,9 @@ class GoogleAuthAndCloudRepository(
                                 put("timestamp", log.timestamp)
                                 put("durationSec", log.durationSec)
                                 put("simSlot", log.simSlot)
+                                put("sourceType", log.sourceType)
+                                put("accountId", log.accountId ?: "")
+                                put("accountLabel", log.accountLabel ?: "")
                             }
                         )
                     }
@@ -465,7 +468,11 @@ class GoogleAuthAndCloudRepository(
                         direction = obj.optString("direction", "OUTGOING"),
                         timestamp = obj.optLong("timestamp", System.currentTimeMillis()),
                         durationSec = obj.optLong("durationSec", 0L),
-                        simSlot = obj.optInt("simSlot", 1).coerceIn(1, 2)
+                        simSlot = obj.optInt("simSlot", 1).coerceIn(1, 2),
+                        sourceType = obj.optString("sourceType", com.example.data.local.CallSource.SIM.name)
+                            .ifBlank { com.example.data.local.CallSource.SIM.name },
+                        accountId = obj.optString("accountId").takeIf { it.isNotBlank() },
+                        accountLabel = obj.optString("accountLabel").takeIf { it.isNotBlank() }
                     )
                 )
             }

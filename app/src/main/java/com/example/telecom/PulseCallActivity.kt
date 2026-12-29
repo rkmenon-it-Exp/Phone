@@ -37,6 +37,9 @@ class PulseCallActivity : ComponentActivity() {
                 }
             }
 
+            val simHardware = container.dialerContactsRepository.detectSimHardware()
+            val isDualSimEffective = simHardware.isDualSimAvailable || prefs.forceShowDualSimPreview || (callState?.isPreviewMode == true)
+
             PulsePhoneTheme(
                 themeMode = prefs.themeMode,
                 useDynamicColor = false,
@@ -47,6 +50,9 @@ class PulseCallActivity : ComponentActivity() {
                     InCallScreen(
                         callState = active,
                         prefs = prefs,
+                        isDualSimAvailable = isDualSimEffective,
+                        sim1Label = simHardware.sim1Label,
+                        sim2Label = simHardware.sim2Label,
                         onAnswer = { container.activeCallManager.answerCall() },
                         onDeclineOrEnd = { container.activeCallManager.declineOrEndCall() },
                         onToggleMute = { container.activeCallManager.toggleMute() },

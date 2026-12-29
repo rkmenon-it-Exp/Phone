@@ -33,7 +33,9 @@ data class SimHardwareInfo(
     val activeSimCount: Int = 1,
     val isDualSimAvailable: Boolean = false,
     val sim1Label: String = "SIM 1",
-    val sim2Label: String = "SIM 2"
+    val sim2Label: String = "SIM 2",
+    val sim1SubId: Int? = null,
+    val sim2SubId: Int? = null
 )
 
 class DialerContactsRepository(
@@ -79,7 +81,9 @@ class DialerContactsRepository(
                 activeSimCount = sorted.size,
                 isDualSimAvailable = sorted.size >= 2,
                 sim1Label = sim1Name,
-                sim2Label = sim2Name
+                sim2Label = sim2Name,
+                sim1SubId = sorted.getOrNull(0)?.subscriptionId,
+                sim2SubId = sorted.getOrNull(1)?.subscriptionId
             )
         }
 
@@ -97,6 +101,34 @@ class DialerContactsRepository(
         )
     }
 
+    @SuppressLint("MissingPermission")
+    fun resolveSimSlotForHandle(handle: PhoneAccountHandle?): Int {
+        if (handle == null) return 1
+        val hasPhoneState = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.READ_PHONE_STATE
+        ) == PackageManager.PERMISSION_GRANTED
+        if (hasPhoneState) {
+            val subList = runCatching {
+                val sm = context.getSystemService(Context.TELEPHONY_SUBSCRIPTION_SERVICE) as? SubscriptionManager
+                sm?.activeSubscriptionInfoList.orEmpty().sortedBy { it.simSlotIndex }
+            }.getOrDefault(emptyList())
+            val matchedIndex = subList.indexOfFirst { sub ->
+                handle.id.contains(sub.subscriptionId.toString()) ||
+                    (!sub.iccId.isNullOrBlank() && handle.id.contains(sub.iccId, ignoreCase = true))
+            }
+            if (matchedIndex >= 0) return (matchedIndex + 1).coerceIn(1, 2)
+
+            val accounts = runCatching {
+                val tm = context.getSystemService(Context.TELECOM_SERVICE) as? TelecomManager
+                tm?.callCapablePhoneAccounts.orEmpty()
+            }.getOrDefault(emptyList())
+            val accountIdx = accounts.indexOfFirst { it == handle || it.id == handle.id }
+            if (accountIdx >= 0) return (accountIdx + 1).coerceIn(1, 2)
+        }
+        return if (handle.id.contains("2")) 2 else 1
+    }
+
     suspend fun findLastUsedSimSlot(rawNumber: String): Int? = withContext(Dispatchers.IO) {
         val normalized = T9SearchEngine.normalizePhoneNumber(rawNumber)
         if (normalized.isBlank()) return@withContext null
@@ -104,6 +136,22 @@ class DialerContactsRepository(
             ?: callLogDao.getAllCallLogsOnce()
                 .firstOrNull { T9SearchEngine.numberMatchKey(it.number) == T9SearchEngine.numberMatchKey(rawNumber) }
                 ?.simSlot
+    }
+
+    suspend fun findLastUsedLine(rawNumber: String): com.example.data.local.LastCallLine? = withContext(Dispatchers.IO) {
+        val normalized = T9SearchEngine.normalizePhoneNumber(rawNumber)
+        if (normalized.isBlank()) return@withContext null
+        callLogDao.getLastLineForNumber(normalized)
+            ?: callLogDao.getAllCallLogsOnce()
+                .firstOrNull { T9SearchEngine.numberMatchKey(it.number) == T9SearchEngine.numberMatchKey(rawNumber) }
+                ?.let {
+                    com.example.data.local.LastCallLine(
+                        sourceType = it.sourceType,
+                        accountId = it.accountId,
+                        accountLabel = it.accountLabel,
+                        simSlot = it.simSlot
+                    )
+                }
     }
 
     fun isDefaultDialer(): Boolean {
@@ -176,13 +224,19 @@ class DialerContactsRepository(
         durationSec: Long,
         simSlot: Int,
         cachedName: String? = null,
-        cachedPhotoUri: String? = null
+        cachedPhotoUri: String? = null,
+        sourceType: String = com.example.data.local.CallSource.SIM.name,
+        accountId: String? = null,
+        accountLabel: String? = null
     ) = withContext(Dispatchers.IO) {
         val normalized = T9SearchEngine.normalizePhoneNumber(number)
         val contact = contactDao.findByNormalizedNumber(normalized)
         if (contact != null) {
             contactDao.incrementContacted(contact.id)
         }
+        val safeSlot = simSlot.coerceIn(1, 2)
+        val resolvedLabel = accountLabel?.takeIf { it.isNotBlank() }
+            ?: if (sourceType == com.example.data.local.CallSource.IP_SIP.name) "IP" else "SIM $safeSlot"
         callLogDao.insertCallLog(
             CallLogEntity(
                 contactId = contact?.id,
@@ -193,7 +247,10 @@ class DialerContactsRepository(
                 direction = direction.name,
                 timestamp = System.currentTimeMillis(),
                 durationSec = durationSec,
-                simSlot = simSlot.coerceIn(1, 2)
+                simSlot = safeSlot,
+                sourceType = sourceType,
+                accountId = accountId ?: if (sourceType == com.example.data.local.CallSource.SIM.name) "sim_$safeSlot" else null,
+                accountLabel = resolvedLabel
             )
         )
     }
@@ -323,7 +380,25 @@ class DialerContactsRepository(
         if (!hasPhoneState) return null
         return runCatching {
             val accounts = telecom.callCapablePhoneAccounts
-            if (accounts.isEmpty()) null else accounts.getOrNull((simSlot - 1).coerceAtLeast(0)) ?: accounts.first()
+            if (accounts.isEmpty()) return@runCatching null
+            val targetIdx = (simSlot - 1).coerceAtLeast(0)
+
+            // Match Telecom PhoneAccountHandle to physical SubscriptionInfo slot when available
+            val subList = runCatching {
+                val sm = context.getSystemService(Context.TELEPHONY_SUBSCRIPTION_SERVICE) as? SubscriptionManager
+                sm?.activeSubscriptionInfoList.orEmpty().sortedBy { it.simSlotIndex }
+            }.getOrDefault(emptyList())
+
+            val targetSub = subList.getOrNull(targetIdx)
+            if (targetSub != null) {
+                val bySub = accounts.firstOrNull { acc ->
+                    acc.id.contains(targetSub.subscriptionId.toString()) ||
+                        (!targetSub.iccId.isNullOrBlank() && acc.id.contains(targetSub.iccId, ignoreCase = true))
+                }
+                if (bySub != null) return@runCatching bySub
+            }
+
+            accounts.getOrNull(targetIdx) ?: accounts.first()
         }.getOrNull()
     }
 }

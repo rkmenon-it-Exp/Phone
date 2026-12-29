@@ -123,3 +123,29 @@ fun SimSlotBadge(
         )
     }
 }
+
+@Composable
+fun LineSourceBadge(
+    label: String,
+    isSip: Boolean,
+    simSlot: Int = 1,
+    modifier: Modifier = Modifier
+) {
+    val color = when {
+        isSip -> CallAnswerEmerald
+        simSlot == 1 -> Sim1OceanBlue
+        else -> Sim2DeepTeal
+    }
+    Surface(
+        shape = RoundedCornerShape(6.dp),
+        color = color.copy(alpha = 0.16f),
+        modifier = modifier
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+            color = color,
+            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+        )
+    }
+}

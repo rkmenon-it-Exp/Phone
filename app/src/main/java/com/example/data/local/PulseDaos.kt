@@ -76,6 +76,9 @@ interface CallLogDao {
     @Query("SELECT simSlot FROM call_logs WHERE normalizedNumber = :normalized ORDER BY timestamp DESC LIMIT 1")
     suspend fun getLastSimSlotForNumber(normalized: String): Int?
 
+    @Query("SELECT sourceType, accountId, accountLabel, simSlot FROM call_logs WHERE normalizedNumber = :normalized ORDER BY timestamp DESC LIMIT 1")
+    suspend fun getLastLineForNumber(normalized: String): LastCallLine?
+
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertCallLog(log: CallLogEntity): Long
 
@@ -111,4 +114,35 @@ interface CallerIdCacheDao {
 
     @Query("DELETE FROM caller_id_cache")
     suspend fun clearAll()
+}
+
+data class LastCallLine(
+    val sourceType: String,
+    val accountId: String?,
+    val accountLabel: String?,
+    val simSlot: Int
+)
+
+@Dao
+interface SipAccountDao {
+    @Query("SELECT * FROM sip_accounts ORDER BY id ASC")
+    fun observeAllAccounts(): Flow<List<SipAccountEntity>>
+
+    @Query("SELECT * FROM sip_accounts ORDER BY id ASC")
+    suspend fun getAllAccountsOnce(): List<SipAccountEntity>
+
+    @Query("SELECT * FROM sip_accounts WHERE id = :id LIMIT 1")
+    suspend fun getById(id: Long): SipAccountEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAccount(account: SipAccountEntity): Long
+
+    @Query("UPDATE sip_accounts SET isEnabled = :enabled WHERE id = :id")
+    suspend fun setEnabled(id: Long, enabled: Boolean)
+
+    @Query("DELETE FROM sip_accounts WHERE id = :id")
+    suspend fun deleteById(id: Long)
+
+    @Delete
+    suspend fun deleteAccount(account: SipAccountEntity)
 }

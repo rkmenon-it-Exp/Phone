@@ -23,6 +23,7 @@ import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.Dialpad
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PersonSearch
 import androidx.compose.material.icons.filled.PhoneAndroid
@@ -68,6 +69,7 @@ fun SettingsHubScreen(
     isDefaultDialer: Boolean,
     showCallerIdWizard: Boolean,
     onRequestDefaultDialer: () -> Unit,
+    onRequestSipPermissions: () -> Unit = {},
     onSignInGoogle: (Activity) -> Unit,
     onLaunchSafAction: (SafTransferAction) -> Unit,
     onBack: () -> Unit
@@ -238,6 +240,17 @@ fun SettingsHubScreen(
                         modifier = Modifier.testTag("settings_cat_dialpad")
                     )
                 }
+                item(key = "cat_sip_calling") {
+                    SettingsCategoryRow(
+                        icon = Icons.Filled.Language,
+                        iconTint = CallAnswerEmerald,
+                        title = SettingsSection.SIP_CALLING.title,
+                        subtitle = SettingsSection.SIP_CALLING.subtitle,
+                        badge = if (prefs.sipEnabled) "ON" else "OFF",
+                        onClick = { activeSection = SettingsSection.SIP_CALLING },
+                        modifier = Modifier.testTag("settings_cat_sip_calling")
+                    )
+                }
                 item(key = "cat_calllog") {
                     SettingsCategoryRow(
                         icon = Icons.Filled.History,
@@ -313,6 +326,12 @@ fun SettingsHubScreen(
                 SettingsSection.ICON_STYLES -> IconStylesSettingsContent(prefs, viewModel, contentMod)
                 SettingsSection.TABS -> TabsSettingsContent(prefs, viewModel, contentMod)
                 SettingsSection.DIALPAD -> DialpadSettingsContent(prefs, viewModel, contentMod)
+                SettingsSection.SIP_CALLING -> SipSettingsContent(
+                    prefs = prefs,
+                    viewModel = viewModel,
+                    onRequestSipPermissions = onRequestSipPermissions,
+                    modifier = contentMod
+                )
                 SettingsSection.CALL_LOG_DISPLAY -> CallLogDisplaySettingsContent(prefs, viewModel, contentMod)
                 SettingsSection.RETENTION -> RetentionSettingsContent(prefs, viewModel, contentMod)
                 SettingsSection.FAVORITES -> FavoritesSettingsContent(prefs, viewModel, contentMod)

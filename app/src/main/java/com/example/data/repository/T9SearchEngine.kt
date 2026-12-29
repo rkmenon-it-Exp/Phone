@@ -24,7 +24,10 @@ data class DisplayCallLogItem(
     val simSlot: Int,
     val callCount: Int,
     val isSavedContact: Boolean,
-    val callerIdSource: CallerIdSource?
+    val callerIdSource: CallerIdSource?,
+    val sourceType: String = com.example.data.local.CallSource.SIM.name,
+    val accountId: String? = null,
+    val accountLabel: String? = null
 )
 
 data class T9SearchResult(
@@ -205,7 +208,10 @@ object T9SearchEngine {
                 simSlot = log.simSlot.coerceIn(1, 2),
                 callCount = count,
                 isSavedContact = matchedContact != null,
-                callerIdSource = source
+                callerIdSource = source,
+                sourceType = log.sourceType.ifBlank { com.example.data.local.CallSource.SIM.name },
+                accountId = log.accountId,
+                accountLabel = log.accountLabel ?: "SIM ${log.simSlot.coerceIn(1, 2)}"
             )
         }
 
