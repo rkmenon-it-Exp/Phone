@@ -29,6 +29,8 @@ import com.example.sip.SipCredentialCrypto
 import com.example.sip.SipForegroundService
 import com.example.sip.SipRegistrationStatus
 import com.example.telecom.CallOption
+import com.example.updater.AppUpdateUiState
+import com.example.updater.GitHubReleaseInfo
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -127,6 +129,129 @@ class PulsePhoneViewModel(private val container: AppContainer) : ViewModel() {
 
     private val _pendingLinePicker = MutableStateFlow<LinePickerRequest?>(null)
     val pendingLinePicker: StateFlow<LinePickerRequest?> = _pendingLinePicker.asStateFlow()
+
+    private val _updateState = MutableStateFlow<AppUpdateUiState>(AppUpdateUiState.Idle)
+    val updateState: StateFlow<AppUpdateUiState> = _updateState.asStateFlow()
+
+    fun currentAppVersionName(): String = container.gitHubAppUpdater.currentVersionName()
+    fun currentAppVersionCode(): Int = container.gitHubAppUpdater.currentVersionCode()
+
+    fun saveGitHubRepoSlug(rawInput: String): String? {
+        val normalized = container.gitHubAppUpdater.normalizeRepoSlug(rawInput)
+        if (normalized == null) {
+            _messages.tryEmit("Invalid GitHub repository format. Use owner/repo or a GitHub URL.")
+            return null
+        }
+        updatePreferences { it.copy(githubRepoSlug = normalized) }
+        _messages.tryEmit("Connected to GitHub: $normalized")
+        return normalized
+    }
+
+    fun checkForAppUpdates(repoOverride: String? = null) {
+        val input = repoOverride?.takeIf { it.isNotBlank() } ?: preferences.value.githubRepoSlug
+        val normalized = container.gitHubAppUpdater.normalizeRepoSlug(input)
+        if (normalized == null) {
+            _updateState.value = AppUpdateUiState.Error(
+                message = "Please enter your GitHub repository (e.g. username/PulsePhone) first."
+            )
+            return
+        }
+        if (normalized != preferences.value.githubRepoSlug) {
+            updatePreferences { it.copy(githubRepoSlug = normalized) }
+        }
+
+        _updateState.value = AppUpdateUiState.Checking
+        viewModelScope.launch {
+            val result = container.gitHubAppUpdater.checkForUpdate(normalized)
+            _updateState.value = result
+            updatePreferences { it.copy(lastUpdateCheckMillis = System.currentTimeMillis()) }
+            when (result) {
+                is AppUpdateUiState.UpdateAvailable -> {
+                    _messages.tryEmit("New release v${result.release.versionName} is available!")
+                }
+                is AppUpdateUiState.UpToDate -> {
+                    _messages.tryEmit("PulsePhone is up to date (v${result.currentVersion}).")
+                }
+                is AppUpdateUiState.Error -> {
+                    _messages.tryEmit(result.message)
+                }
+                else -> Unit
+            }
+        }
+    }
+
+    fun downloadAndInstallUpdate(release: GitHubReleaseInfo) {
+        if (release.apkDownloadUrl.isNullOrBlank()) {
+            _updateState.value = AppUpdateUiState.Error(
+                message = "No APK file found in release ${release.tagName}. Open the Releases page to check assets.",
+                releasesPageUrl = release.htmlUrl
+            )
+            return
+        }
+        _updateState.value = AppUpdateUiState.Downloading(
+            release = release,
+            progress = 0f,
+            downloadedBytes = 0L,
+            totalBytes = release.apkSizeBytes
+        )
+        viewModelScope.launch {
+            val res = container.gitHubAppUpdater.downloadReleaseApk(release) { progress, downloaded, total ->
+                _updateState.value = AppUpdateUiState.Downloading(
+                    release = release,
+                    progress = progress,
+                    downloadedBytes = downloaded,
+                    totalBytes = total
+                )
+            }
+            res.onSuccess { apkFile ->
+                val needsPerm = !container.gitHubAppUpdater.canRequestPackageInstalls()
+                _updateState.value = AppUpdateUiState.ReadyToInstall(
+                    release = release,
+                    apkFile = apkFile,
+                    needsInstallPermission = needsPerm
+                )
+                if (!needsPerm) {
+                    container.gitHubAppUpdater.launchApkInstaller(apkFile)
+                        .onFailure { err ->
+                            _messages.tryEmit(err.message ?: "Could not launch package installer.")
+                        }
+                } else {
+                    _messages.tryEmit("Allow \"Install unknown apps\" for PulsePhone to finish updating.")
+                }
+            }.onFailure { err ->
+                _updateState.value = AppUpdateUiState.Error(
+                    message = err.message ?: "Failed to download update APK.",
+                    releasesPageUrl = release.htmlUrl
+                )
+            }
+        }
+    }
+
+    fun installDownloadedUpdate(context: android.content.Context) {
+        val current = _updateState.value as? AppUpdateUiState.ReadyToInstall ?: return
+        if (!container.gitHubAppUpdater.canRequestPackageInstalls()) {
+            container.gitHubAppUpdater.openInstallUnknownAppsSettings(context)
+            return
+        }
+        container.gitHubAppUpdater.launchApkInstaller(current.apkFile)
+            .onFailure { err ->
+                _messages.tryEmit(err.message ?: "Could not launch installer.")
+            }
+    }
+
+    fun refreshInstallPermissionState() {
+        val current = _updateState.value as? AppUpdateUiState.ReadyToInstall ?: return
+        val needsPerm = !container.gitHubAppUpdater.canRequestPackageInstalls()
+        if (current.needsInstallPermission != needsPerm) {
+            _updateState.value = current.copy(needsInstallPermission = needsPerm)
+        }
+    }
+
+    fun openGitHubReleasesPage(context: android.content.Context, customUrl: String? = null) {
+        val targetUrl = customUrl?.takeIf { it.isNotBlank() }
+            ?: container.gitHubAppUpdater.buildReleasesPageUrl(preferences.value.githubRepoSlug)
+        container.gitHubAppUpdater.openReleasesPage(context, targetUrl)
+    }
 
     fun refreshSimHardware() {
         _simHardwareInfo.value = container.dialerContactsRepository.detectSimHardware()

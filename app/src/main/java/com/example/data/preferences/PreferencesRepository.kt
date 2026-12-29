@@ -112,6 +112,10 @@ class PreferencesRepository(private val context: Context) {
 
         // SIP / IP Calling
         val SIP_ENABLED = booleanPreferencesKey("sip_enabled")
+
+        // GitHub App Updates
+        val GITHUB_REPO_SLUG = stringPreferencesKey("github_repo_slug")
+        val LAST_UPDATE_CHECK = longPreferencesKey("last_update_check_millis")
     }
 
     val preferencesFlow: Flow<PulsePhonePreferences> = context.pulseDataStore.data
@@ -207,7 +211,9 @@ class PreferencesRepository(private val context: Context) {
             driveBackupWifiOnly = p[Keys.DRIVE_BACKUP_WIFI_ONLY] ?: default.driveBackupWifiOnly,
             lastContactsSyncMillis = p[Keys.LAST_CONTACTS_SYNC] ?: 0L,
             lastDriveBackupMillis = p[Keys.LAST_DRIVE_BACKUP] ?: 0L,
-            sipEnabled = p[Keys.SIP_ENABLED] ?: default.sipEnabled
+            sipEnabled = p[Keys.SIP_ENABLED] ?: default.sipEnabled,
+            githubRepoSlug = p[Keys.GITHUB_REPO_SLUG] ?: default.githubRepoSlug,
+            lastUpdateCheckMillis = p[Keys.LAST_UPDATE_CHECK] ?: 0L
         )
     }
 
@@ -296,6 +302,8 @@ class PreferencesRepository(private val context: Context) {
             p[Keys.LAST_CONTACTS_SYNC] = prefs.lastContactsSyncMillis
             p[Keys.LAST_DRIVE_BACKUP] = prefs.lastDriveBackupMillis
             p[Keys.SIP_ENABLED] = prefs.sipEnabled
+            p[Keys.GITHUB_REPO_SLUG] = prefs.githubRepoSlug
+            p[Keys.LAST_UPDATE_CHECK] = prefs.lastUpdateCheckMillis
         }
     }
 
@@ -398,6 +406,7 @@ class PreferencesRepository(private val context: Context) {
         put("driveBackupFrequency", prefs.driveBackupFrequency.name)
         put("driveBackupWifiOnly", prefs.driveBackupWifiOnly)
         put("sipEnabled", prefs.sipEnabled)
+        put("githubRepoSlug", prefs.githubRepoSlug)
     }
 
     suspend fun importFromJson(json: JSONObject) {
@@ -485,7 +494,8 @@ class PreferencesRepository(private val context: Context) {
                 driveAutoBackupEnabled = json.optBoolean("driveAutoBackupEnabled", cur.driveAutoBackupEnabled),
                 driveBackupFrequency = parseEnum(json.optString("driveBackupFrequency"), cur.driveBackupFrequency),
                 driveBackupWifiOnly = json.optBoolean("driveBackupWifiOnly", cur.driveBackupWifiOnly),
-                sipEnabled = json.optBoolean("sipEnabled", cur.sipEnabled)
+                sipEnabled = json.optBoolean("sipEnabled", cur.sipEnabled),
+                githubRepoSlug = json.optString("githubRepoSlug", cur.githubRepoSlug)
             )
         )
     }

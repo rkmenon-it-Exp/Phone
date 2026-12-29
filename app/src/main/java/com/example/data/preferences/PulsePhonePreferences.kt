@@ -328,7 +328,11 @@ data class PulsePhonePreferences(
     val lastDriveBackupMillis: Long = 0L,
 
     // 9. SIP / IP Calling Master Toggle
-    val sipEnabled: Boolean = false
+    val sipEnabled: Boolean = false,
+
+    // 10. GitHub Release App Updates
+    val githubRepoSlug: String = "",
+    val lastUpdateCheckMillis: Long = 0L
 ) {
     val activeOrderedTabs: List<AppTab>
         get() = orderedTabs.filter { it in enabledTabs }.ifEmpty { listOf(AppTab.PHONE) }

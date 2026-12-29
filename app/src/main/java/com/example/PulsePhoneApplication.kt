@@ -111,6 +111,11 @@ class AppContainer(application: Application) {
         activeCallManager = activeCallManager
     )
 
+    val gitHubAppUpdater: com.example.updater.GitHubAppUpdater = com.example.updater.GitHubAppUpdater(
+        context = application,
+        okHttpClient = okHttpClient
+    )
+
     init {
         SipCoreManager.initialize(application)
         SipCoreManager.setBridgeListener(object : SipCallBridgeListener {

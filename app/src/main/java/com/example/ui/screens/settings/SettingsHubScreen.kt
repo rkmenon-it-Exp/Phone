@@ -28,6 +28,7 @@ import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PersonSearch
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Tab
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -51,7 +52,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.preferences.PulsePhonePreferences
+import com.example.updater.AppUpdateUiState
 import com.example.telecom.PulseCallActivity
 import com.example.ui.theme.CallAnswerEmerald
 import com.example.ui.theme.CallFavoriteAmber
@@ -76,6 +79,7 @@ fun SettingsHubScreen(
 ) {
     var activeSection by rememberSaveable { mutableStateOf<SettingsSection?>(null) }
     val context = LocalContext.current
+    val updateState by viewModel.updateState.collectAsStateWithLifecycle()
 
     BackHandler {
         if (activeSection != null) {
@@ -315,6 +319,22 @@ fun SettingsHubScreen(
                         modifier = Modifier.testTag("settings_cat_sync")
                     )
                 }
+                item(key = "cat_app_updates") {
+                    val updateBadge = when (val st = updateState) {
+                        is AppUpdateUiState.UpdateAvailable -> "v${st.release.versionName} NEW"
+                        is AppUpdateUiState.ReadyToInstall -> "Install"
+                        else -> "v${viewModel.currentAppVersionName()}"
+                    }
+                    SettingsCategoryRow(
+                        icon = Icons.Filled.SystemUpdate,
+                        iconTint = CallAnswerEmerald,
+                        title = SettingsSection.APP_UPDATES.title,
+                        subtitle = SettingsSection.APP_UPDATES.subtitle,
+                        badge = updateBadge,
+                        onClick = { activeSection = SettingsSection.APP_UPDATES },
+                        modifier = Modifier.testTag("settings_cat_app_updates")
+                    )
+                }
             }
         } else {
             val contentMod = Modifier
@@ -355,6 +375,11 @@ fun SettingsHubScreen(
                     viewModel = viewModel,
                     onSignInGoogle = onSignInGoogle,
                     onLaunchSafAction = onLaunchSafAction,
+                    modifier = contentMod
+                )
+                SettingsSection.APP_UPDATES -> AppUpdatesSettingsContent(
+                    prefs = prefs,
+                    viewModel = viewModel,
                     modifier = contentMod
                 )
             }

@@ -58,7 +58,8 @@ enum class SettingsSection(val title: String, val subtitle: String) {
     FAVORITES("Favorites Tab", "3-col/4-col grid, list, frequent & tap action"),
     INCALL("In-Call & Incoming Screen", "OLED Caller ID, photo style, answer gesture & 2x4 grid"),
     SMART_CALLER_ID("Smart Caller ID & Auto-Finder", "WhatsApp/Telegram lookup, Accessibility & Custom API"),
-    SYNC_BACKUP("Sync, Backup & Storage", "Google Sign-In, Contacts sync, Drive backup & JSON/CSV")
+    SYNC_BACKUP("Sync, Backup & Storage", "Google Sign-In, Contacts sync, Drive backup & JSON/CSV"),
+    APP_UPDATES("Check for Updates", "GitHub Releases version check, download & install")
 }
 
 @Composable
